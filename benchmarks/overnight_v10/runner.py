@@ -184,7 +184,20 @@ def _run_bare_control_task(task: dict[str, Any], cfg: AppConfig) -> dict[str, An
             status = "timed_out"
             break
         steps = step
-        resp = client.chat.completions.create(model=cfg.model.model, messages=messages, tools=tools)
+        resp = None
+        for attempt in range(3):
+            try:
+                resp = client.chat.completions.create(model=cfg.model.model, messages=messages, tools=tools)
+                break
+            except Exception as exc:
+                if attempt == 2:
+                    status = "api_error"
+                    final_text = f"{type(exc).__name__}: {exc}"
+                    resp = None
+                    break
+                time.sleep(2 * (attempt + 1))
+        if resp is None:
+            break
         u = resp.usage
         if u:
             usage_tot["prompt_tokens"] += u.prompt_tokens or 0
@@ -265,12 +278,16 @@ def _run_opengis_task(task: dict[str, Any], cfg: AppConfig, run_tag: str) -> dic
     tcfg = replace(cfg, output_root=out_dir, session_root=work_dir / "sessions")
     events: list[dict[str, Any]] = []
     started = time.perf_counter()
-    with open_conversation(
-        tcfg,
-        f"{run_tag}_{task['id']}",
-        on_event=lambda e: events.append({"type": e.type, **e.payload}),
-    ) as conv:
-        outcome = conv.send(task["prompt"])
+    outcome: dict[str, Any] = {"status": "failed", "summary": ""}
+    try:
+        with open_conversation(
+            tcfg,
+            f"{run_tag}_{task['id']}",
+            on_event=lambda e: events.append({"type": e.type, **e.payload}),
+        ) as conv:
+            outcome = conv.send(task["prompt"])
+    except Exception as exc:
+        outcome = {"status": "error", "summary": f"{type(exc).__name__}: {exc}"}
     elapsed = round(time.perf_counter() - started, 2)
     after = _sha256_tree(in_dir)
     clean = before == after
