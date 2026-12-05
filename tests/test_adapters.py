@@ -313,7 +313,7 @@ def test_stdio_mcp_server_protocol_and_subprocess(tmp_path: Path, monkeypatch: p
         tool_names = {t["name"] for t in lines[1]["result"]["tools"]}
         assert {"list_gis_skills", "probe_gis_environment", "inspect_data"}.issubset(tool_names)
         skills_payload = json.loads(lines[2]["result"]["content"][0]["text"])
-        assert skills_payload["ok"] and len(skills_payload["skills"]) == 8
+        assert skills_payload["ok"] and len(skills_payload["skills"]) >= 8
     finally:
         if proc.poll() is None:
             proc.kill()

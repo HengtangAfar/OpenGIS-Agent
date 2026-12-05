@@ -106,18 +106,11 @@ def make_search_tool(
     cache = help_cache if help_cache is not None else {}
     return Tool(
         name="search_qgis_tools",
-        description=(
-            "用简短英文关键词发现QGIS算法；中文需求先转成英文术语。"
-            "已知准确algorithm_id时按ID查询，只返回该算法；探索默认返回3项，最多5项。"
-            "返回结果直接附带参数说明与必填项，查到后使用 run_qgis_algorithm 执行，不动态修改顶层Schema。"
-        ),
+        description="按英文关键词或准确 algorithm_id 检索 QGIS 算法及参数说明。",
         parameters={
             "type": "object",
             "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Short English keywords or exact algorithm_id, e.g. 'native:buffer', 'reproject layer'.",
-                },
+                "query": {"type": "string"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 5},
             },
             "required": ["query"],

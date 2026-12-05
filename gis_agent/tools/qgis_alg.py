@@ -90,18 +90,14 @@ def make_run_qgis_tool(
     cache = help_cache if help_cache is not None else {}
     return Tool(
         name="run_qgis_algorithm",
-        description=(
-            "按准确 algorithm_id 执行单个标准 QGIS Processing 算法。"
-            "parameters 传入算法参数字典（使用 Schema 原始大写参数名，必填输出使用不存在的新绝对路径）。"
-            "未知参数名、缺失输出或覆盖已有文件会被直接拦截并返回允许参数列表。"
-        ),
+        description="执行单个 QGIS Processing 算法（如 'native:buffer'；输出传新绝对路径）。",
         parameters={
             "type": "object",
             "properties": {
-                "algorithm_id": {"type": "string", "description": "准确算法 ID，如 'native:buffer'。"},
-                "parameters": {"type": "object", "additionalProperties": True, "description": "算法输入与输出参数字典。"},
-                "project_path": {"type": "string", "description": "布局等算法所需的已有 QGIS 工程绝对路径。"},
-                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 600, "description": "超时秒数，默认 300，上限 600。"},
+                "algorithm_id": {"type": "string"},
+                "parameters": {"type": "object", "additionalProperties": True},
+                "project_path": {"type": "string"},
+                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 600},
             },
             "required": ["algorithm_id", "parameters"],
             "additionalProperties": False,

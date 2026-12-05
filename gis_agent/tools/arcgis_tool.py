@@ -158,16 +158,13 @@ def make_arcgis_tools(
     )
     search_tool = Tool(
         name="search_arcpy_tools",
-        description=(
-            "按关键词检索本机 ArcGIS Pro (arcpy) 高频工具目录，返回准确 tool_name、所需扩展许可与参数列表。"
-            "适用于 Network Analyst 路网分析、TopoToRaster、FileGDB 原生拓扑与 3D 分析。"
-        ),
+        description="按关键词检索 ArcGIS Pro 工具目录，返回 tool_name、扩展许可与参数。",
         parameters={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "搜索关键词，如 'service area'、'topo'、'buffer'、'watershed'。"},
-                "toolbox": {"type": "string", "description": "可选工具箱过滤：analysis / management / sa / na / 3d / conversion。"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 30, "description": "最多返回条数，默认 12。"},
+                "query": {"type": "string"},
+                "toolbox": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 30},
             },
             "required": ["query"],
             "additionalProperties": False,
@@ -179,21 +176,17 @@ def make_arcgis_tools(
     )
     run_tool = Tool(
         name="run_arcpy_tool",
-        description=(
-            "通过本机 ArcGIS Pro propy.bat 隔离执行单个 arcpy 工具。"
-            "调用前先用 search_arcpy_tools 确认 tool_name、参数名与所需扩展许可。"
-            "Spatial Analyst 返回 Raster 对象类工具（如 Fill/Slope/Watershed）需传 save_raster_to 落盘。"
-        ),
+        description="隔离执行单个 ArcPy 工具（先查 search_arcpy_tools；Raster 结果传 save_raster_to）。",
         parameters={
             "type": "object",
             "properties": {
-                "tool_name": {"type": "string", "description": "完整工具名，如 'arcpy.analysis.Buffer' 或 'arcpy.sa.TopoToRaster'。"},
-                "parameters": {"type": "object", "additionalProperties": True, "description": "传给 arcpy 工具的参数字典。"},
-                "workspace": {"type": "string", "description": "可选 arcpy.env.workspace 路径（文件夹或 .gdb）。"},
-                "extension": {"type": "string", "description": "可选扩展许可：Spatial / Network / 3D；留空按目录自动识别。"},
-                "overwrite": {"type": "boolean", "description": "是否允许覆盖已有输出（默认 false）。"},
-                "save_raster_to": {"type": "string", "description": "对返回 Raster 对象的 sa 工具（如 Fill/Watershed/Slope）指定保存文件路径。"},
-                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 900, "description": "超时秒数（10–900，默认 300）。"},
+                "tool_name": {"type": "string"},
+                "parameters": {"type": "object", "additionalProperties": True},
+                "workspace": {"type": "string"},
+                "extension": {"type": "string"},
+                "overwrite": {"type": "boolean"},
+                "save_raster_to": {"type": "string"},
+                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 900},
             },
             "required": ["tool_name", "parameters"],
             "additionalProperties": False,
@@ -212,22 +205,16 @@ def make_arcgis_tools(
     )
     run_script_tool = Tool(
         name="run_arcpy_script",
-        description=(
-            "在单个隔离的 ArcGIS Pro propy.bat 进程中执行完整多步 arcpy Python 脚本。"
-            "适用于需要保持内存图层/工作空间状态的工作流，例如创建 FileGDB 与要素数据集、"
-            "构建 Network Dataset (`BuildNetwork`)、Network Analyst (`MakeServiceAreaAnalysisLayer` / "
-            "`MakeODCostMatrixAnalysisLayer` -> `AddLocations` -> `Solve` -> `CopyFeatures`)、"
-            "多步 DEM 水文分析或 3D 表面计算。"
-        ),
+        description="在单进程 propy.bat 中执行多步 ArcPy 脚本（FileGDB/NetworkDataset/ServiceArea/OD 等）。",
         parameters={
             "type": "object",
             "properties": {
-                "script_path": {"type": "string", "description": "自包含 arcpy 脚本的绝对路径（需先用 write_file 写入输出目录）。"},
-                "arguments": {"type": "array", "items": {"type": "string"}, "description": "可选命令行参数列表。"},
-                "extensions": {"type": "array", "items": {"type": "string"}, "description": "可选需签出的扩展许可列表，如 ['Network'] 或 ['Spatial']。"},
-                "workspace": {"type": "string", "description": "可选默认 arcpy.env.workspace 路径（文件夹或 .gdb）。"},
-                "overwrite": {"type": "boolean", "description": "是否允许覆盖输出（默认 true）。"},
-                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 900, "description": "超时秒数（10–900，默认 600）。"},
+                "script_path": {"type": "string"},
+                "arguments": {"type": "array", "items": {"type": "string"}},
+                "extensions": {"type": "array", "items": {"type": "string"}},
+                "workspace": {"type": "string"},
+                "overwrite": {"type": "boolean"},
+                "timeout_sec": {"type": "integer", "minimum": 10, "maximum": 900},
             },
             "required": ["script_path"],
             "additionalProperties": False,

@@ -34,7 +34,6 @@ from gis_agent.runtime.probe import runtime_capabilities
 from gis_agent.skills import skill_index
 from gis_agent.tools.arcgis_tool import make_arcgis_tools
 from gis_agent.tools.base import Tool
-from gis_agent.tools.builtin import builtin_tools
 from gis_agent.tools.files import make_file_tools
 from gis_agent.tools.history import make_history_tool
 from gis_agent.tools.images import make_image_tool
@@ -244,7 +243,6 @@ class AgentFactory:
                 cancel_event=cancel_event,
             )
         tools = [
-            *builtin_tools,
             *make_file_tools(allowed_roots=allowed_write_roots, protected_paths=protected_paths),
             *qgis_tools,
             *arcgis_tools,

@@ -36,12 +36,12 @@ def make_memory_tools(
 
     return [
         Tool(
-            "search_memory", "检索项目记忆以便查看、更新或删除。返回来源、冲突和 in_scope；不适用记录只作核查资料。输入 ID 也可定位。",
+            "search_memory", "按关键词或 ID 检索项目记忆。",
             {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"], "additionalProperties": False},
             store.lookup,
         ),
         Tool(
-            "remember_memory", "按用户明确要求新增或按 record_id 更新一条记忆。source_indices 引用当前 Session 的真实用户或工具证据。",
+            "remember_memory", "按用户要求写入或更新一条记忆。",
             {
                 "type": "object",
                 "properties": {
@@ -56,7 +56,7 @@ def make_memory_tools(
             }, remember,
         ),
         Tool(
-            "forget_memory", "根据已定位的 ID 删除活动记忆；原始 Session 和用户文件保留。",
+            "forget_memory", "按 ID 删除记忆。",
             {"type": "object", "properties": {"record_id": {"type": "string"}}, "required": ["record_id"], "additionalProperties": False},
             forget,
         ),

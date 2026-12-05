@@ -109,10 +109,18 @@ def chat(
         arguments["tools"] = schemas
     if len(json_text(arguments).encode("utf-8")) > 32 * 1024 * 1024:
         raise ModelError("请求正文超过本地 32 MiB 限制，请减少同批图片或导出较小版本。")
-    try:
-        response = client.chat.completions.create(**arguments)
-    except APIError as error:
-        raise ModelError(str(error)) from error
+    import time
+    for attempt in range(3):
+        try:
+            response = client.chat.completions.create(**arguments)
+            break
+        except APIError as error:
+            msg = str(error).lower()
+            transient = any(k in msg for k in ("inappropriate", "rate", "429", "502", "503", "timeout", "temporarily"))
+            if attempt < 2 and transient:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise ModelError(str(error)) from error
     choice = response.choices[0]
     return ModelReply(
         message=choice.message.model_dump(include={"role", "content", "tool_calls", "reasoning_content"}),

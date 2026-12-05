@@ -209,7 +209,7 @@ def make_file_tools(
         ),
         Tool(
             "edit_file",
-            "精确替换UTF-8文本的一处内容，适合修改脚本和设计参数。old_text 必须唯一；可用读取返回的 expected_sha256 检查版本。返回短差异。",
+            "精确替换UTF-8文本（old_text 须唯一；可传 expected_sha256 校验版本）。",
             {
                 "type": "object",
                 "properties": {
@@ -225,7 +225,7 @@ def make_file_tools(
         ),
         Tool(
             "search_text",
-            "在指定UTF-8文本文件中查找字面量，返回行号、可供read_file继续读取的start、有限上下文和文件哈希。用于定位脚本错误和精确编辑。",
+            "在 UTF-8 文本中查找字面量并返回行号与 start 偏移。",
             {
                 "type": "object",
                 "properties": {
@@ -240,10 +240,7 @@ def make_file_tools(
         ),
         Tool(
             name="read_file",
-            description=(
-                "分段读取文本文件，不用于二进制数据。start 是从零开始的字符位置，默认 limit=16000（上限 32000）；"
-                "当 truncated=true 或 next_start 非空时请传入 start=next_start 续读，避免遗漏后半段 API。默认 UTF-8，必要时指定 encoding。"
-            ),
+            description="分段读取 UTF-8 文本文件（start 字符偏移，默认 limit=16000；若 truncated=true 传 start=next_start 续读）。",
             parameters={
                 "type": "object",
                 "properties": {
@@ -259,10 +256,7 @@ def make_file_tools(
         ),
         Tool(
             name="write_file",
-            description=(
-                "以 UTF-8 写入脚本、报告等文本，自动创建父目录。默认拒绝覆盖；"
-                "修改本轮自己的脚本或报告时可显式传 overwrite=true。"
-            ),
+            description="写入文本文件并自动建父目录；覆写已有文件需传 overwrite=true。",
             parameters={
                 "type": "object",
                 "properties": {

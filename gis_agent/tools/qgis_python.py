@@ -17,16 +17,36 @@ from gis_agent.tools.base import Tool
 def run_python_script(
     launcher: Path,
     log_dir: Path,
-    script_path: str,
+    script_path: str | None = None,
     arguments: list[str] | None = None,
     *,
+    code: str | None = None,
+    filename: str | None = None,
+    default_script_dir: Path | None = None,
     font_files: tuple[Path, ...] = (),
     timeout_sec: int = 120,
     watch_roots: tuple[Path, ...] = (),
     protected_paths: tuple[Path, ...] = (),
     cancel_event: Event | None = None,
 ) -> dict[str, Any]:
-    script = Path(script_path).expanduser().resolve()
+    if code is not None:
+        if not isinstance(code, str) or not code.strip():
+            return {"ok": False, "status": "failed", "error": "code 不能为空字符串。"}
+        base_dir = (default_script_dir or (watch_roots[0] if watch_roots else log_dir.parent)).expanduser().resolve()
+        raw_name = (filename or f"step_{uuid4().hex[:6]}.py").strip()
+        if not raw_name.endswith(".py"):
+            raw_name += ".py"
+        candidate = (Path(raw_name) if Path(raw_name).is_absolute() else base_dir / raw_name).expanduser().resolve()
+        resolved_protected = [p.expanduser().resolve() for p in protected_paths] if protected_paths else []
+        if any(candidate == root or candidate.is_relative_to(root) for root in resolved_protected):
+            return {"ok": False, "status": "failed", "error": f"禁止将脚本写入受保护输入路径：{candidate}"}
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        candidate.write_text(code, encoding="utf-8")
+        script = candidate
+    elif isinstance(script_path, str) and script_path.strip():
+        script = Path(script_path).expanduser().resolve()
+    else:
+        return {"ok": False, "status": "failed", "error": "必须提供 script_path 或 code。"}
     if not script.is_file() or script.suffix.lower() != ".py":
         return {"ok": False, "status": "failed", "error": f"Python 脚本不存在或扩展名不是 .py：{script}"}
     if not launcher.is_file():
@@ -97,6 +117,27 @@ def run_python_script(
     ]
     if outcome["status"] == "succeeded" and outputs:
         attach_spatial_vitals(outputs, launcher)
+        for item in outputs:
+            p_raw = str(item.get("path") or "")
+            if p_raw.lower().endswith("manifest.json") and Path(p_raw).is_file():
+                try:
+                    m = json.loads(Path(p_raw).read_text(encoding="utf-8"))
+                    diag = m.get("layout_diagnostics") or {}
+                    hyg = diag.get("hygiene") or {}
+                    typo = diag.get("typography") or {}
+                    warns = [
+                        *[k for k, v in hyg.items() if k.endswith("_warning") and v],
+                        *[k for k, v in typo.items() if k.endswith("_warning") and v],
+                        *(["excessive_margin_warning"] if diag.get("excessive_margin_warning") else []),
+                    ]
+                    structured["layout_summary"] = {
+                        "passed": len(warns) == 0,
+                        "warnings": warns,
+                        "fix_hints": (diag.get("fix_hints") or [])[:3],
+                        "files": m.get("files"),
+                    }
+                except Exception:
+                    pass
 
     stderr_raw = stderr_path.read_text(encoding="utf-8", errors="replace")
     stdout_raw = stdout_path.read_text(encoding="utf-8", errors="replace")
@@ -207,22 +248,12 @@ def make_qgis_python_tools(
     return [
         Tool(
             name="inspect_data",
-            description=(
-                "快速读取 GIS 数据元信息与物理属性。矢量返回字段、样例、数量、几何类型、坐标轴单位、CRS、范围与几何抽检；"
-                "栅格返回尺寸、像元大小、波段类型(dtype)、颜色解释(colorinterp)、单位、缩放偏移(scales/offsets)、NoData、CRS、范围与概览抽样区间。"
-                "多图层容器先返回 layers，再用选定图层的 source 调用本工具。"
-                "批量结果在data.datasets，逐项查看ok；顶层ok只表示批量测量完成。"
-            ),
+            description="快速读取矢量/栅格元信息（CRS、字段、样例、范围、NoData、多图层列表）。批量传 sources。",
             parameters={
                 "type": "object",
                 "properties": {
-                    "source": {"type": "string", "description": "绝对数据路径或上一轮返回的图层 source。"},
-                    "sources": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "minItems": 1,
-                        "description": "批量读取指定数据。与source二选一。",
-                    },
+                    "source": {"type": "string"},
+                    "sources": {"type": "array", "items": {"type": "string"}, "minItems": 1},
                 },
                 "oneOf": [{"required": ["source"]}, {"required": ["sources"]}],
                 "additionalProperties": False,
@@ -232,36 +263,25 @@ def make_qgis_python_tools(
         Tool(
             name="run_python_script",
             description=(
-                "在隔离进程执行已保存的 .py 脚本，支持超时回收与递归产出文件回执。"
-                f"Processing/PyQGIS初始化及清理的正确入口见：{execution_guide}。"
-                "纯GeoPandas/Shapely/Rasterio/Matplotlib脚本不需要QgsApplication。"
-                "工作目录为脚本所在目录，受信任本地执行，请勿修改原始输入数据。"
-                "可向环境变量 GIS_AGENT_RESULT_PATH 指定的文件写JSON，返回result与outputs列表；日志头尾截断，完整日志落盘。"
-                "首次用 write_file 保存，修改优先用 edit_file。不要用os._exit(0)绕过清理。"
+                f"隔离执行 Python 脚本（支持直接传 code+filename 一步写跑，或传已有 script_path；自动捕获产出与 layout_summary）。"
+                f"仅在需 PyQGIS Processing 时见：{execution_guide}。"
             ),
             parameters={
                 "type": "object",
                 "properties": {
-                    "script_path": {"type": "string"},
-                    "arguments": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "JSON安全传递的字符串列表，还原为脚本sys.argv[1:]。",
-                    },
-                    "timeout_sec": {
-                        "type": "integer",
-                        "minimum": 5,
-                        "maximum": 600,
-                        "description": "最大运行秒数，默认120，常规建议60～300，硬上限600；探索/小样本测速建议≤120s，大规模计算先小样本测速再按瓦片/阶段拆分持久化。",
-                    },
+                    "code": {"type": "string", "description": "直接执行的内联 Python 代码（推荐，自动保存并运行）。"},
+                    "filename": {"type": "string", "description": "配合 code 的文件名（如 analysis.py）。"},
+                    "script_path": {"type": "string", "description": "已有 .py 脚本绝对路径。"},
+                    "arguments": {"type": "array", "items": {"type": "string"}},
+                    "timeout_sec": {"type": "integer", "minimum": 5, "maximum": 600, "description": "默认120，上限600"},
                 },
-                "required": ["script_path"],
                 "additionalProperties": False,
             },
             function=partial(
                 run_python_script,
                 launcher,
                 log_dir,
+                default_script_dir=(watch_roots[0] if watch_roots else log_dir.parent),
                 font_files=font_files,
                 watch_roots=watch_roots,
                 protected_paths=protected_paths,
@@ -270,7 +290,7 @@ def make_qgis_python_tools(
         ),
         Tool(
             "summarize_fields",
-            "统计字段空值、非空唯一值、数值范围与总量，可查稳定键和空/无效几何。samples为开头最多5条，不保证非零；duplicate_rows为超出首次出现的行数。返回位于result；ok仅表示测量成功，业务要求需看实际数值。",
+            "统计字段空值、唯一值、极值、汇总及空/无效几何。",
             {
                 "type": "object",
                 "properties": {
@@ -286,7 +306,7 @@ def make_qgis_python_tools(
         ),
         Tool(
             "check_spatial_relation",
-            "按外键核对source几何 relation reference几何，默认intersects。两层须同一有效CRS，参照键须唯一。result返回missing_key、empty_geometry、violations和有限反例。只检查source现存对象，不发现已丢失的源ID，也不决定最优归属。",
+            "按外键核对同 CRS 两图层空间关系（intersects/within/contains/touches）。",
             {
                 "type": "object",
                 "properties": {
