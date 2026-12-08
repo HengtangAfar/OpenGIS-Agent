@@ -47,6 +47,7 @@ from gis_agent.integrations.plotting.recipes import (
     label_context_polygons,
 )
 from gis_agent.integrations.plotting.runtime import MapPanel, configure_plotting, export_figure
+from gis_agent.integrations.plotting.world import load_world_context_basemap
 
 __all__ = [
     "BANNED_CMAPS",
@@ -91,6 +92,7 @@ __all__ = [
     "label_context_polygons",
     "list_palettes",
     "load_china_standard_basemap",
+    "load_world_context_basemap",
     "plot_china_standard_map",
     "rank_quiet_corners",
 ]

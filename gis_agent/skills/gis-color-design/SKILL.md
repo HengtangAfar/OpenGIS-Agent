@@ -35,7 +35,7 @@ Always enforce figure-ground tonal parity across overlaid layers rather than pai
 
 ## 60-30-10 Figure-Ground Hierarchy
 
-1. **60% Quiet Context**: Surrounding states/provinces `#efeeea` (`#c4c0b8` thin borders `0.4-0.6 pt`), soft ocean `#e8f1f8` — NEVER paint pure blank white voids around a study zone, and NEVER fake land context using `study_boundary.buffer(...)`.
+1. **60% Quiet Context**: Use real neighbor basemaps (`load_china_standard_basemap()` in China; `load_world_context_basemap(bbox_wgs84, target_crs=...)` internationally) so surrounding states/provinces render in `#efeeea` (`#c4c0b8` thin borders `0.4-0.6 pt`) over soft ocean `#e8f1f8` (`#9ab5c9` thin shoreline when cool thematic rasters like `nordic_snow` border the sea so cool snow never blends into ocean water) — NEVER leave pure blank white voids around a study zone, and NEVER fake land context using `study_boundary.buffer(...)`.
 2. **30% Thematic Surface**: Low-to-moderate chroma sequential ramps (`nordic_snow`, `pub_dem_terrain`, `carto_teal`, `carto_oryel`).
 3. **10% Focal Markers & Borders**: White-haloed points (`marker_high` `#d96f32`, `marker_extreme` `#9e2234`) and crisp `zorder=8` study boundary (`#d64541` or `#2b2b2b`).
 

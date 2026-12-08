@@ -9,7 +9,7 @@ from gis_agent.integrations.plotting import (
     CHINA_ALBERS_PROJ, GEO_COLORS, MapPanel, configure_plotting, export_figure,
     create_study_area_layout, create_composite_layout, create_thematic_layout,
     finalize_map_panel, label_context_polygons, load_china_standard_basemap,
-    plot_china_standard_map, add_clean_legend, add_continuous_colorbar,
+    load_world_context_basemap, plot_china_standard_map, add_clean_legend, add_continuous_colorbar,
     add_scalebar_and_north, add_graticule_frame, add_locator_inset,
     add_leader_callouts, get_scientific_cmap, build_perceptual_norm,
     add_flow_arcs, add_size_legend, add_smooth_contours,
@@ -29,11 +29,12 @@ from gis_agent.integrations.plotting import (
 - `export_figure(fig, output_dir, *, formats=("png",), dpi=300, inputs=(), map_panels=())`
 - `apply_publication_theme(style="light_geo", font_scale=1.0, *, fig_width=None)` -> `{"fonts":{"T1":16,"T2":14,"T3":12,"T4":10},"colors":...}`
 - `load_china_standard_basemap(crs=CHINA_ALBERS_PROJ)` -> `{"provinces","ten_dash_line","national_boundary"}`; `provinces` cols `["adcode","name","short_name","geometry"]`.
+- `load_world_context_basemap(bbox_wgs84=None, *, target_crs="EPSG:4326", pad_ratio=0.5)` -> `{"countries","states_provinces","coastline","lakes"}` (non-China context ONLY).
 - `plot_china_standard_map(ax, *, data_gdf=None, column=None, cmap=None, norm=None, add_scs_inset=True, inset_bounds=(0.78,0.02,0.20,0.28), crs=CHINA_ALBERS_PROJ, scs_label=None, approval_note=None)`
-- `get_scientific_cmap(kind="sequential", name=None, *, n=None, reverse=False, nodata_color=None, zero_anchored=False, zero_color="#f7f7f7")` — pass `nodata_color=None` when overlaying a raster over a vector basemap so `NoData` stays transparent!
+- `get_scientific_cmap(kind="sequential", name=None, *, n=None, reverse=False, nodata_color=None, zero_anchored=False, zero_color="#f7f7f7")` — keep `nodata_color=None` over basemaps for transparent `NoData`.
 - `build_perceptual_norm(values, *, vmin=None, vmax=None, positive_only=True, target_median_pos=0.40)`
-- `add_continuous_colorbar(fig_or_ax, mappable=None, *, cmap=None, norm=None, bounds=None, orientation="horizontal", label=None, ticks=None, zero_label=None, nodata_label=None)` — pass `lay.ax_cbar` directly or `ax` with `bounds=[x0,y0,w,h]`.
-- `add_clean_legend(ax, items, *, title=None, loc="lower left", ncol=1, frameon=False, frame_alpha=0.84, show_pct=False, nodata_label=None, zero_label=None, title_align="center")` — with `show_pct=True`, 3-tuples `(lbl, hex, count_or_pct)` auto-normalize counts cleanly; omit `show_pct` to display literal counts e.g. `f"{lbl} ({count})"`.
+- `add_continuous_colorbar(fig_or_ax, mappable=None, *, cmap=None, norm=None, bounds=None, orientation="horizontal", label=None, ticks=None, zero_label=None, nodata_label=None)` — accepts `lay.ax_cbar` or `ax` + `bounds`.
+- `add_clean_legend(ax, items, *, title=None, loc="lower left", ncol=1, frameon=False, frame_alpha=0.84, show_pct=False, nodata_label=None, zero_label=None, title_align="center")` — `show_pct=True` normalizes 3-tuples; omit to print literal counts e.g. `f"{lbl} ({count})"`.
 - `add_locator_inset(fig_or_ax, bounds, *, shape="rect"|"circle", projection=None, frame_lw=0.75, facecolor=GEO_COLORS["ocean_soft"])`
 - `add_graticule_frame(ax, *, crs=None, style="ticks_only", dms=True, step_deg=None)`
 - `add_scalebar_and_north(ax, *, crs_units="metre", loc="auto", scale=True, north=True, north_loc="auto", scale_style="cartographic", north_style="compass_star")`

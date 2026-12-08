@@ -219,6 +219,7 @@ def _hygiene_penalty(hyg: dict[str, Any]) -> tuple[float, list[str]]:
         ("scientific_offset_warning", 8.0, "scientific_offset_axes"),
         ("duplicate_panel_badge_warning", 6.0, "duplicate_badges"),
         ("chrome_overlap_warning", 6.0, "chrome_overlaps"),
+        ("legend_symbol_mismatch_warning", 6.0, "legend_symbol_mismatches"),
         ("clipped_text_warning", 6.0, "clipped_texts"),
         ("frame_overflow_warning", 6.0, "frame_overflow_texts"),
     )

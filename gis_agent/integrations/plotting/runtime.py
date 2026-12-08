@@ -16,8 +16,10 @@ import matplotlib
 from matplotlib import colors as mcolors
 from matplotlib import font_manager
 from matplotlib.axes import Axes
+from matplotlib.collections import PathCollection
 from matplotlib.figure import Figure
 from matplotlib.legend import Legend
+from matplotlib.lines import Line2D
 from matplotlib.text import Annotation, Text
 from matplotlib.transforms import Bbox
 import numpy as np
@@ -153,7 +155,7 @@ def _fingerprints(paths: list[Path]) -> list[dict[str, str]]:
     return records
 
 
-def _compute_layout_diagnostics(preview_path: Path, threshold: float = 0.18) -> dict[str, Any]:
+def _compute_layout_diagnostics(preview_path: Path, threshold: float = 0.22) -> dict[str, Any]:
     """扫描导出预览图四边纯画布留白占比，辅助 1~2 轮精准收敛。"""
     with Image.open(preview_path) as image:
         arr = np.asarray(image.convert("RGB"), dtype=np.int16)
@@ -741,10 +743,81 @@ def _compute_cartography_hygiene_diagnostics(
                     if data_only_mask.shape == base_mask.shape:
                         for _, lbb in inner_legends:
                             cov = _mask_overlap(lbb, data_only_mask)
-                            if cov > 0.22:
-                                legend_overlaps.append(f"{panel.name}: legend covers map features ({cov:.0%})")
+                            padded_lbb = Bbox.from_extents(lbb.x0 - 5.0, lbb.y0 - 5.0, lbb.x1 + 5.0, lbb.y1 + 5.0)
+                            cov_pad = _mask_overlap(padded_lbb, data_only_mask)
+                            if cov > 0.16 or (cov > 0.05 and cov_pad > 0.22):
+                                legend_overlaps.append(f"{panel.name}: legend covers or crowds map features ({cov:.0%})")
         except Exception:
             pass
+
+    # 7b. 图例点符号与图内实际图层符号一致性检测（防止图内三角 ^ 与图例圆点 o 脱节）
+    legend_symbol_mismatches: list[str] = []
+    if map_panels:
+        def _marker_family_from_str(m: Any) -> str | None:
+            if m in {"o", "."}:
+                return "circle"
+            if m in {"^", "v", "<", ">"}:
+                return "triangle"
+            if m in {"s", "D", "d", "p", "h", "H"}:
+                return "square_poly"
+            if m in {"*", "P", "X", "+", "x"}:
+                return "star_cross"
+            return None
+
+        def _marker_family_from_path(p0: Any) -> str | None:
+            verts = getattr(p0, "vertices", None)
+            if verts is None or len(verts) == 0:
+                return None
+            codes = getattr(p0, "codes", None)
+            if codes is not None and any(int(c) in (3, 4) for c in codes):
+                return "circle"
+            n = len(verts)
+            if n in (3, 4):
+                return "triangle"
+            if n == 5:
+                return "square_poly"
+            if n >= 9:
+                return "star_cross"
+            return None
+
+        plotted_families: set[str] = set()
+        ignore_sym_gids = {"scalebar", "north_arrow", "approval_note", "graticule_labels", "graticule_ticks", "panel_badge", "legend"}
+        for panel in map_panels:
+            pax = panel.axes
+            if not pax.get_visible():
+                continue
+            for col in pax.collections:
+                if not col.get_visible() or col.get_gid() in ignore_sym_gids:
+                    continue
+                if isinstance(col, PathCollection) and len(col.get_sizes()) > 0 and len(col.get_paths()) == 1:
+                    if fam := _marker_family_from_path(col.get_paths()[0]):
+                        plotted_families.add(fam)
+            for ln in pax.lines:
+                if not ln.get_visible() or ln.get_gid() in ignore_sym_gids:
+                    continue
+                if fam := _marker_family_from_str(ln.get_marker()):
+                    plotted_families.add(fam)
+
+        if plotted_families:
+            for ax in figure.axes:
+                if not ax.get_visible():
+                    continue
+                for leg in ax.findobj(Legend):
+                    if not leg.get_visible():
+                        continue
+                    handles = getattr(leg, "legend_handles", None) or getattr(leg, "legendHandles", [])
+                    texts = leg.get_texts()
+                    for idx_h, h in enumerate(handles):
+                        fam = None
+                        if isinstance(h, Line2D) and str(h.get_linestyle()) in {"None", "", "none"}:
+                            fam = _marker_family_from_str(h.get_marker())
+                        elif isinstance(h, PathCollection) and len(h.get_paths()) == 1:
+                            fam = _marker_family_from_path(h.get_paths()[0])
+                        if fam and fam not in plotted_families:
+                            lbl = texts[idx_h].get_text().strip() if idx_h < len(texts) else f"handle_{idx_h}"
+                            legend_symbol_mismatches.append(
+                                f"{lbl[:24]}: legend '{fam}' != map {sorted(plotted_families)}"
+                            )
 
     # 8. 跨区块紧贴/拥挤检测（基于 tightbbox 实测 pt 间隙，覆盖刻度文字、色带标题与 suptitle）
     crowded_components: list[str] = []
@@ -811,6 +884,7 @@ def _compute_cartography_hygiene_diagnostics(
     scientific_offset_axes = list(dict.fromkeys(scientific_offset_axes))[:5]
     duplicate_badges = list(dict.fromkeys(duplicate_badges))[:5]
     cluttered_annotations = list(dict.fromkeys(cluttered_annotations))[:5]
+    legend_symbol_mismatches = list(dict.fromkeys(legend_symbol_mismatches))[:5]
     return {
         "subtitle_detected_warning": bool(subtitle_candidates),
         "subtitle_candidates": subtitle_candidates[:5],
@@ -840,6 +914,8 @@ def _compute_cartography_hygiene_diagnostics(
         "duplicate_badges": duplicate_badges,
         "cluttered_annotation_warning": bool(cluttered_annotations),
         "cluttered_annotations": cluttered_annotations,
+        "legend_symbol_mismatch_warning": bool(legend_symbol_mismatches),
+        "legend_symbol_mismatches": legend_symbol_mismatches,
     }
 
 
@@ -857,8 +933,12 @@ def _build_layout_fix_hints(layout_diag: dict[str, Any]) -> list[str]:
             "Move the legend outside the map data area (into an outer sidebar/bottom axis or genuinely empty margin) and clear panel_badge at upper left.",
         ),
         (
+            bool(hyg.get("legend_symbol_mismatch_warning")),
+            "Ensure legend handles match plotted layer markers/colors by passing label=... to plot() or sharing one STYLE dict instead of mismatched Line2D proxies.",
+        ),
+        (
             bool(hyg.get("scientific_offset_warning")),
-            "Clear residual 1e6/1e7 axis offsetText: call ax.set_axis_off() on locator insets or add_graticule_frame(ax, crs=...) / finalize_map_panel on coordinate maps.",
+            "Clear residual 1e6/1e7 axis offsetText: use ax.set_xticks([]); ax.set_yticks([]); ax.xaxis.offsetText.set_visible(False); ax.yaxis.offsetText.set_visible(False) while keeping consistent spines on locator insets, or call add_graticule_frame(ax, crs=...) / finalize_map_panel on coordinate maps.",
         ),
         (
             bool(hyg.get("duplicate_panel_badge_warning")),

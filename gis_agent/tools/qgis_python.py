@@ -138,7 +138,7 @@ def run_python_script(
                     }
                     if warns:
                         detail_keys = (
-                            "text_overlaps", "legend_overlaps", "scientific_offset_axes",
+                            "text_overlaps", "legend_overlaps", "legend_symbol_mismatches", "scientific_offset_axes",
                             "duplicate_badges", "cluttered_annotations", "chrome_overlaps",
                             "crowded_components", "clipped_texts", "frame_overflow_texts",
                             "subtitle_candidates",

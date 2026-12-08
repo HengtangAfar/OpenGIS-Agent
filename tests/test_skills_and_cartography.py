@@ -2005,6 +2005,75 @@ def test_v10_1_pixel_collision_radar_and_hygiene_gates(tmp_path: Path) -> None:
         assert clean_hyg[key] is False, (key, clean_hyg)
 
 
+def test_v10_2_world_context_symbol_match_and_frame_consistency(tmp_path: Path) -> None:
+    """V10.2 离线世界背景底图安全裁剪投影、图例符号一致性告警及概览保框去刻度。"""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    from gis_agent.integrations.plotting import (
+        CHINA_ALBERS_PROJ,
+        MapPanel,
+        configure_plotting,
+        create_study_area_layout,
+        export_figure,
+        load_world_context_basemap,
+        plot_china_standard_map,
+    )
+
+    # 1) Offline world context clip-then-project for CONUS (EPSG:5070) & Brazil/Rondonia (EPSG:5880)
+    us_ctx = load_world_context_basemap((-125.0, 24.0, -66.0, 50.0), target_crs="EPSG:5070")
+    br_macro = load_world_context_basemap((-74.0, -34.0, -34.0, 6.0), target_crs="EPSG:5880")
+    br_local = load_world_context_basemap((-67.0, -14.0, -59.5, -7.5), target_crs="EPSG:5880")
+    for ctx in (us_ctx, br_macro):
+        assert not ctx["countries"].empty and ctx["countries"].geometry.is_valid.all()
+        assert not ctx["coastline"].empty
+    assert not br_local["countries"].empty and br_local["countries"].geometry.is_valid.all()
+
+    configure_plotting(font_style="sans")
+
+    # 2) Legend marker mismatch ('^' plotted on map, 'o' proxy in legend) triggers warning
+    fig_sym = plt.figure(figsize=(7.6, 5.2))
+    try:
+        ax = fig_sym.add_axes([0.10, 0.14, 0.62, 0.76], gid="main")
+        ax.scatter([-64.0, -62.0], [-11.0, -9.0], marker="^", s=60, color="#c84b31")
+        ax.set_xlim(-67.0, -59.5)
+        ax.set_ylim(-14.0, -7.5)
+        ax.legend(handles=[Line2D([0], [0], marker="o", linestyle="None", color="#c84b31", label="Sites")], loc="lower right")
+        out_bad = export_figure(fig_sym, tmp_path / "sym_mismatch", formats=("png",), map_panels=(MapPanel("main", ax, "EPSG:4326"),))
+    finally:
+        plt.close(fig_sym)
+    assert out_bad["layout_diagnostics"]["hygiene"]["legend_symbol_mismatch_warning"] is True
+    assert out_bad["layout_diagnostics"]["hygiene"]["legend_symbol_mismatches"]
+
+    # 3) Consistent spines + matched marker + set_xticks/yticks([]) on locator inset stays spotless
+    lay = create_study_area_layout("2panel_side", fig_width=8.6, panel_labels=())
+    try:
+        plot_china_standard_map(lay.ax_macro, scs_label=None)
+        lay.ax_macro.set_xticks([])
+        lay.ax_macro.set_yticks([])
+        lay.ax_macro.xaxis.offsetText.set_visible(False)
+        lay.ax_macro.yaxis.offsetText.set_visible(False)
+        lay.ax_macro.set_title("(a) China Locator", fontsize=14, pad=8)
+        lay.ax_main.scatter([118.5, 120.2], [32.0, 33.1], marker="^", s=50, color="#c84b31", label="Hospitals")
+        lay.ax_main.set_xlim(116.0, 122.0)
+        lay.ax_main.set_ylim(30.5, 35.5)
+        lay.ax_main.legend(loc="upper right", frameon=False)
+        lay.ax_main.set_title("(b) Main Study Area", fontsize=14, pad=8)
+        assert lay.ax_macro.axison is True and all(sp.get_visible() for sp in lay.ax_macro.spines.values())
+        out_ok = export_figure(
+            lay.fig, tmp_path / "sym_matched", formats=("png",),
+            map_panels=(MapPanel("macro", lay.ax_macro, CHINA_ALBERS_PROJ), MapPanel("main", lay.ax_main, "EPSG:4326")),
+        )
+    finally:
+        plt.close(lay.fig)
+    ok_hyg = out_ok["layout_diagnostics"]["hygiene"]
+    assert ok_hyg["legend_symbol_mismatch_warning"] is False, ok_hyg
+    assert ok_hyg["scientific_offset_warning"] is False, ok_hyg
+
+
+
 
 
 
