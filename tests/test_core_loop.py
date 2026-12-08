@@ -1467,3 +1467,66 @@ def test_v912_reactive_compact_two_tier_recovery_and_circuit_breaker(tmp_path: P
     )
     out2 = agent2.run([{"role": "user", "origin": "user", "content": "必超限"}])
     assert out2["status"] == "blocked" and "两级自愈压缩未恢复" in out2["summary"] and trip_calls == 3
+
+
+def test_v10_1_on_demand_memory_extract_and_slim_tool_message(tmp_path: Path, count_tokens) -> None:
+    """Verify on-demand memory_extract skips clean one-off turns without signals and slims passed run_python_script tool_message."""
+    session = SessionStore(tmp_path / "sessions", "mem_gate")
+    memory = MemoryStore(MemoryConfig(tmp_path))
+    turn = MemoryTurn()
+    aux_never = AuxiliaryCalls(unexpected_model_call, session.record_model_call, count_tokens)
+
+    # 1) Clean analysis turn without preference keywords or failures -> skipped_no_signal, ZERO aux LLM calls
+    msgs_clean = [
+        {"role": "user", "origin": "user", "content": "Compute provincial area and draw a map."},
+        {"role": "assistant", "tool_calls": [{"id": "t1", "function": {"name": "run_python_script", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "t1", "tool_name": "run_python_script", "content": json.dumps({"ok": True})},
+    ]
+    session.save(msgs_clean)
+    assert extract_memories(memory, session, msgs_clean, turn, aux_never)["status"] == "skipped_no_signal"
+
+    # 2) Failure -> recovery turn DOES trigger memory_extract
+    aux_calls = 0
+
+    def fake_extract(*_args: Any) -> ModelReply:
+        nonlocal aux_calls
+        aux_calls += 1
+        return ModelReply({"role": "assistant", "content": json.dumps({"learning_allowed": True, "records": []})}, "offline", None, "stop")
+
+    aux_active = AuxiliaryCalls(fake_extract, session.record_model_call, count_tokens)
+    msgs_recovery = [
+        {"role": "user", "origin": "user", "content": "Join points to polygons."},
+        {"role": "assistant", "tool_calls": [{"id": "f1", "function": {"name": "run_python_script", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "f1", "tool_name": "run_python_script", "content": json.dumps({"ok": False, "error": "CRS mismatch"})},
+        {"role": "assistant", "tool_calls": [{"id": "s1", "function": {"name": "run_python_script", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "s1", "tool_name": "run_python_script", "content": json.dumps({"ok": True})},
+    ]
+    session.save(msgs_recovery)
+    assert extract_memories(memory, session, msgs_recovery, turn, aux_active)["status"] == "no_candidates"
+    assert aux_calls == 1
+
+    # 3) Explicit preference keyword in user text DOES trigger memory_extract
+    msgs_pref = [
+        {"role": "user", "origin": "user", "content": "请记住以后默认用 serif 字体出图。"},
+        {"role": "assistant", "tool_calls": [{"id": "ok1", "function": {"name": "run_python_script", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "ok1", "tool_name": "run_python_script", "content": json.dumps({"ok": True})},
+    ]
+    session.save(msgs_pref)
+    assert extract_memories(memory, session, msgs_pref, turn, aux_active)["status"] == "no_candidates"
+    assert aux_calls == 2
+
+    # 4) SessionStore.tool_message slims passed run_python_script diagnostics without mutating input result dict
+    raw_res = {
+        "ok": True,
+        "layout_summary": {"passed": True, "warnings": [], "fix_hints": []},
+        "result": {
+            "version": 2, "ok": True, "files": {"png": "a.png"}, "preview": "p.png", "manifest": "m.json",
+            "figure": {"dpi": 300}, "warnings": [], "layout_diagnostics": {"big": "x" * 1000}, "map_panels": [{"name": "main"}],
+        },
+    }
+    msg_passed = session.tool_message("p1", "run_python_script", raw_res, 8000)
+    assert "layout_diagnostics" not in msg_passed["content"]
+    assert "layout_diagnostics" in raw_res["result"]  # input untouched
+    raw_res_fail = {**raw_res, "layout_summary": {"passed": False, "warnings": ["text_overlap_warning"]}}
+    msg_failed = session.tool_message("p2", "run_python_script", raw_res_fail, 8000)
+    assert "layout_diagnostics" in msg_failed["content"]

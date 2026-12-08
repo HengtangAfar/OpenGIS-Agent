@@ -1370,6 +1370,7 @@ def test_v906_api_doc_compact_and_flow_primitives(tmp_path: Path) -> None:
         )
         poly_gdf.plot(ax=ax2, facecolor="#f7f6f4", edgecolor="#333333", zorder=2)
         dir_res = add_flow_arcs(ax2, gdf_dir, value_col="val", directed=True, symmetric=True, n_classes=2, zorder=5)
+        add_graticule_frame(ax2, crs="EPSG:32650", style="ticks_only", dms=True)
         assert dir_res["count"] == 2 and len(dir_res["artists"]) >= 3
         ax_vleg = fig2.add_axes([0.71, 0.24, 0.26, 0.56])
         ax_vleg.set_axis_off()
@@ -1668,7 +1669,7 @@ def test_v92_plotting_modular_compat() -> None:
 def test_v92_gis_color_design_skill() -> None:
     """独立配色技能 gis-color-design 可被 skill_index 发现且规范文档齐全。"""
     skills = {item["name"]: item for item in skill_index()}
-    assert len(skills) == 8 and "gis-color-design" in skills
+    assert len(skills) == 9 and "gis-color-design" in skills
     color_dir = SKILLS / "gis-color-design"
     assert (color_dir / "SKILL.md").is_file()
     assert (color_dir / "references/palettes.md").is_file()
@@ -1940,6 +1941,68 @@ def test_v921_fix_hints_and_smooth_contours(tmp_path: Path) -> None:
     assert bad_res["layout_diagnostics"]["hygiene"]["bare_axis_label_warning"] is True
     assert "bbox" in hints_text and "add_leader_callouts" in hints_text
     assert "Easting" in hints_text and "finalize_map_panel" in hints_text
+
+
+def test_v10_1_pixel_collision_radar_and_hygiene_gates(tmp_path: Path) -> None:
+    """Verify v10.1 renderer collision radar: text_overlap, legend_overlap, scientific_offset, duplicate_badge, and cluttered_annotation."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Patch
+
+    from gis_agent.integrations.plotting import (
+        CHINA_ALBERS_PROJ,
+        MapPanel,
+        configure_plotting,
+        create_study_area_layout,
+        export_figure,
+        plot_china_standard_map,
+    )
+
+    configure_plotting(font_style="sans")
+
+    # 1) Dirty figure: colliding labels, legend covering data & badge, 1e6 offset, duplicate (a), 5-line KPI card
+    fig_bad = plt.figure(figsize=(8.0, 5.5))
+    try:
+        ax = fig_bad.add_axes([0.14, 0.14, 0.78, 0.74], gid="main")
+        ax.set_xlim(1_000_000, 1_500_000)
+        ax.set_ylim(3_000_000, 3_500_000)
+        ax.fill([1_050_000, 1_450_000, 1_450_000, 1_050_000], [3_050_000, 3_050_000, 3_450_000, 3_450_000], color="#4f90a6")
+        ax.text(0.032, 0.962, "(a)", transform=ax.transAxes, fontsize=14, fontweight="bold", ha="left", va="top", gid="panel_badge")
+        ax.set_title("(a) Duplicate Badge Panel", fontsize=14)
+        ax.text(1_250_000, 3_250_000, "Zhenjiang", fontsize=12, ha="center", va="center")
+        ax.text(1_252_000, 3_250_000, "Nanjing", fontsize=12, ha="center", va="center")
+        ax.text(0.60, 0.25, "Key KPI line 1\nKey KPI line 2\nKey KPI line 3\nKey KPI line 4\nKey KPI line 5", transform=ax.transAxes, fontsize=10)
+        ax.legend(handles=[Patch(facecolor="#4f90a6", label="Dense Density Region")], loc="upper left", frameon=True)
+        bad = export_figure(fig_bad, tmp_path / "dirty_radar", formats=("png",), map_panels=(MapPanel("main", ax, "EPSG:32650"),))
+    finally:
+        plt.close(fig_bad)
+
+    hyg = bad["layout_diagnostics"]["hygiene"]
+    assert hyg["text_overlap_warning"] is True and any("Zhenjiang" in s and "Nanjing" in s for s in hyg["text_overlaps"])
+    assert hyg["legend_overlap_warning"] is True and hyg["legend_overlaps"]
+    assert hyg["scientific_offset_warning"] is True and hyg["scientific_offset_axes"]
+    assert hyg["duplicate_panel_badge_warning"] is True and hyg["duplicate_badges"]
+    assert hyg["cluttered_annotation_warning"] is True and hyg["cluttered_annotations"]
+
+    # 2) Clean figure: China standard map with set_axis_off() + panel_labels=() produces zero false positives
+    lay = create_study_area_layout("2panel_side", fig_width=8.6, panel_labels=())
+    try:
+        plot_china_standard_map(lay.ax_macro, scs_label=None)
+        lay.ax_macro.set_axis_off()
+        lay.ax_macro.set_title("(a) China Locator", fontsize=14, pad=8)
+        lay.ax_main.set_xlim(116.0, 122.0)
+        lay.ax_main.set_ylim(30.5, 35.5)
+        lay.ax_main.plot([117.0, 121.0], [31.5, 34.5], color="#c84b31")
+        lay.ax_main.set_title("(b) Study Area", fontsize=14, pad=8)
+        clean = export_figure(
+            lay.fig, tmp_path / "clean_radar", formats=("png", "svg"),
+            map_panels=(MapPanel("macro", lay.ax_macro, CHINA_ALBERS_PROJ), MapPanel("main", lay.ax_main, "EPSG:4326")),
+        )
+    finally:
+        plt.close(lay.fig)
+
+    clean_hyg = clean["layout_diagnostics"]["hygiene"]
+    for key in ("text_overlap_warning", "legend_overlap_warning", "scientific_offset_warning", "duplicate_panel_badge_warning", "cluttered_annotation_warning"):
+        assert clean_hyg[key] is False, (key, clean_hyg)
 
 
 

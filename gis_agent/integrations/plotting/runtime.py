@@ -19,6 +19,7 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.legend import Legend
 from matplotlib.text import Annotation, Text
+from matplotlib.transforms import Bbox
 import numpy as np
 from PIL import Image
 
@@ -305,6 +306,32 @@ def _compute_cartography_hygiene_diagnostics(
                 cand = str_low[:60]
                 if cand not in subtitle_candidates:
                     subtitle_candidates.append(cand)
+    # 补充检测：ax.title 多行堆叠解释性副标题，或 fig.suptitle 与上方子图标题紧邻堆叠元数据
+    for ax in figure.axes:
+        if not ax.get_visible() or ax.get_gid() in {"locator_inset", "south_china_sea_inset", "legend", "colorbar", "bivariate_legend", "size_legend"}:
+            continue
+        t_raw = (ax.get_title() or "").strip()
+        if "\n" in t_raw:
+            lines = [ln.strip() for ln in t_raw.splitlines() if ln.strip()]
+            if len(lines) >= 2 and len(t_raw) >= 32:
+                subtitle_candidates.append(lines[-1][:60])
+    sup = getattr(figure, "_suptitle", None)
+    if sup is not None and sup.get_visible() and sup.get_text().strip():
+        sup_txt = sup.get_text().strip()
+        if "\n" in sup_txt and len(sup_txt) >= 32:
+            lines = [ln.strip() for ln in sup_txt.splitlines() if ln.strip()]
+            if len(lines) >= 2:
+                subtitle_candidates.append(lines[-1][:60])
+    for ax in figure.axes:
+        if not ax.get_visible():
+            continue
+        for t_obj in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None)):
+            if t_obj is None or not t_obj.get_visible():
+                continue
+            tt = t_obj.get_text().strip()
+            if sup is not None and sup.get_visible() and tt and any(k in tt for k in (" · ", "CGCS2000", "EPSG:", "Gauss", "高斯", "投影")):
+                subtitle_candidates.append(tt[:60])
+    subtitle_candidates = list(dict.fromkeys(subtitle_candidates))[:5]
 
     # 2. 实心白底/带框标注检测
     skip_gids = {"legend", "colorbar", "bivariate_legend", "size_legend"}
@@ -339,7 +366,12 @@ def _compute_cartography_hygiene_diagnostics(
     )
     duplicate_tick_axes: list[str] = []
     bare_axis_label_axes: list[str] = []
+    scientific_offset_axes: list[str] = []
+    duplicate_badges: list[str] = []
+    cluttered_annotations: list[str] = []
     bare_coord_label_re = re.compile(r"^(?:easting|northing|x|y|longitude|latitude)\b", re.IGNORECASE)
+    badge_re = re.compile(r"^\s*\(?([A-Za-z])\)?\s*$")
+    title_badge_re = re.compile(r"^\s*\(?([A-Za-z])\)?(?:[\s.:：)\]]|$)")
     for idx, ax in enumerate(tick_axes):
         if not getattr(ax, "axison", True):
             continue
@@ -373,28 +405,70 @@ def _compute_cartography_hygiene_diagnostics(
             ]
             y_any_ticks = len(y_visible)
             y_num = sum(1 for txt in y_visible if re.fullmatch(r"-?\d+(?:\.\d+)?", txt))
+        ax_gid = str(ax.get_gid() or f"axes_{idx}")
+        if (off_x and x_any_ticks > 0 and ax.xaxis.offsetText.get_visible()) or (off_y and y_any_ticks > 0 and ax.yaxis.offsetText.get_visible()):
+            scientific_offset_axes.append(f"{ax_gid}: {off_x or off_y}")
         has_numeric = bool(off_x or off_y or x_num >= 2 or y_num >= 2)
         has_deg = any(
             t.get_visible() and re.search(r"°\s*[EWNS]", t.get_text())
             for t in ax.texts
         )
         if has_numeric and has_deg:
-            duplicate_tick_axes.append(str(ax.get_gid() or f"axes_{idx}"))
+            duplicate_tick_axes.append(ax_gid)
         xlabel = ax.get_xlabel().strip() if ax.xaxis.get_visible() else ""
         ylabel = ax.get_ylabel().strip() if ax.yaxis.get_visible() else ""
         if not has_deg and (
             (xlabel and bare_coord_label_re.match(xlabel) and x_any_ticks == 0)
             or (ylabel and bare_coord_label_re.match(ylabel) and y_any_ticks == 0)
         ):
-            bare_axis_label_axes.append(str(ax.get_gid() or f"axes_{idx}"))
+            bare_axis_label_axes.append(ax_gid)
 
-    # 4. 画布边界出界文字/图例裁切检测 与 主图内边框溢界检测
+    # 3b. 重复面板角标检测 & 杂乱长段说明框（防御性卡片）检测
+    for idx, ax in enumerate(figure.axes):
+        if not ax.get_visible():
+            continue
+        ax_gid = str(ax.get_gid() or f"axes_{idx}")
+        badges = [
+            (m.group(1).lower(), t.get_text().strip())
+            for t in ax.texts
+            if t.get_visible() and t.get_gid() == "panel_badge" and (m := badge_re.match(t.get_text().strip()))
+        ]
+        if badges:
+            for t_obj in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None)):
+                if t_obj is not None and t_obj.get_visible():
+                    if tm := title_badge_re.match(t_obj.get_text().strip()):
+                        for b_char, b_raw in badges:
+                            if tm.group(1).lower() == b_char:
+                                duplicate_badges.append(f"{ax_gid}: badge '{b_raw}' duplicated in title")
+        if ax.get_gid() not in skip_gids:
+            for t in ax.texts:
+                if not t.get_visible() or t.get_gid() in {"panel_badge", "graticule_labels", "graticule_ticks", "approval_note", *skip_gids}:
+                    continue
+                txt_val = t.get_text().strip()
+                non_empty_lines = [ln for ln in txt_val.splitlines() if ln.strip()]
+                if len(non_empty_lines) >= 4 or len(txt_val) >= 120:
+                    cluttered_annotations.append(non_empty_lines[0][:50])
+    for t in figure.texts:
+        if not t.get_visible() or t is getattr(figure, "_suptitle", None):
+            continue
+        txt_val = t.get_text().strip()
+        non_empty_lines = [ln for ln in txt_val.splitlines() if ln.strip()]
+        if len(non_empty_lines) >= 4 or len(txt_val) >= 120:
+            cluttered_annotations.append(non_empty_lines[0][:50])
+
+    # 4. 画布边界出界文字/图例裁切检测 与 主图内边框溢界检测 + 文本像素碰撞检测
     clipped_texts: list[str] = []
     frame_overflow_texts: list[str] = []
+    text_overlap_pairs: list[tuple[float, str]] = []
+    legend_overlaps: list[str] = []
     try:
         renderer = figure.canvas.get_renderer()
         fig_bbox = figure.bbox
         tol = 3.0
+        legend_text_owner: dict[int, int] = {}
+        for leg in figure.findobj(Legend):
+            for t in leg.findobj(Text):
+                legend_text_owner[id(t)] = id(leg)
 
         def _is_clipped(bb) -> bool:
             if bb is None or bb.width <= 0 or bb.height <= 0:
@@ -419,9 +493,8 @@ def _compute_cartography_hygiene_diagnostics(
             except Exception:
                 pass
 
+        active_text_boxes: list[tuple[Any, str, int | None, Any, str | None]] = []
         for txt in figure.findobj(Text):
-            if len(clipped_texts) >= 10:
-                break
             if id(txt) in inactive_ids:
                 continue
             content = txt.get_text().strip()
@@ -437,8 +510,36 @@ def _compute_cartography_hygiene_diagnostics(
                 bb = txt.get_window_extent(renderer)
             except Exception:
                 continue
-            if _is_clipped(bb):
-                clipped_texts.append(content[:60])
+            if bb is not None and bb.width > 0 and bb.height > 0:
+                if len(clipped_texts) < 10 and _is_clipped(bb):
+                    clipped_texts.append(content[:60])
+                if txt.get_gid() != "graticule_ticks":
+                    pad = 1.5 if (bb.width > 4.0 and bb.height > 4.0) else 0.0
+                    shrunk = Bbox.from_extents(bb.x0 + pad, bb.y0 + pad, bb.x1 - pad, bb.y1 - pad)
+                    active_text_boxes.append((shrunk, content, legend_text_owner.get(id(txt)), ax_parent, txt.get_gid()))
+
+        # 文本-文本像素包围盒碰撞（跳过同 Legend 内部标签及同色标/比例尺内部文本）
+        for i in range(len(active_text_boxes)):
+            ba, ca, la, axa, ga = active_text_boxes[i]
+            for j in range(i + 1, len(active_text_boxes)):
+                bb, cb, lb, axb, gb = active_text_boxes[j]
+                if la is not None and la == lb:
+                    continue
+                if axa is axb and axa is not None:
+                    ax_gid = axa.get_gid()
+                    if ax_gid in {"colorbar", "bivariate_legend", "size_legend"}:
+                        continue
+                    if ga == gb and ga in {"scalebar", "colorbar", "bivariate_legend", "size_legend", "graticule_labels"}:
+                        continue
+                if not ba.overlaps(bb):
+                    continue
+                inter = Bbox.intersection(ba, bb)
+                if inter is None or inter.width <= 2.5 or inter.height <= 2.5:
+                    continue
+                min_area = max(min(ba.width * ba.height, bb.width * bb.height), 1.0)
+                ratio = (inter.width * inter.height) / min_area
+                if ratio > 0.10:
+                    text_overlap_pairs.append((ratio, f"{ca.splitlines()[0][:24]} <-> {cb.splitlines()[0][:24]}"))
 
         # 5. 地图主框溢界检测（检测内部指北针/比例尺/标注是否撞穿或超出主图边框）
         for panel in map_panels:
@@ -543,14 +644,14 @@ def _compute_cartography_hygiene_diagnostics(
             except Exception:
                 pass
 
-    # 7. 装饰物压盖底图 / 互相撞车检测（scalebar / north_arrow / approval_note）
+    # 7. 装饰物 & 图例压盖底图 / 互相撞车检测（scalebar / north_arrow / approval_note / legend）
     chrome_overlaps: list[str] = []
     if map_panels:
         try:
-            from matplotlib.transforms import Bbox
             from gis_agent.integrations.plotting.primitives import compute_ax_ink_mask
 
             ignore_chrome = {"scalebar", "north_arrow", "approval_note", "graticule_labels", "graticule_ticks"}
+            ignore_with_legend = ignore_chrome | {"legend", "colorbar", "bivariate_legend", "size_legend", "panel_badge"}
             for panel in map_panels:
                 ax = panel.axes
                 if not ax.get_visible():
@@ -577,18 +678,19 @@ def _compute_cartography_hygiene_diagnostics(
                                 pass
                     return Bbox.union(bbs) if bbs else None
 
-                def _mask_overlap(bb_obj) -> float:
+                def _mask_overlap(bb_obj, mask_arr=base_mask) -> float:
                     ic0 = int(np.clip(math.floor(bb_obj.x0) - ax_c0, 0, mw))
                     ic1 = int(np.clip(math.ceil(bb_obj.x1) - ax_c0, 0, mw))
                     ir0 = int(np.clip((H_fig - math.ceil(bb_obj.y1)) - ax_r0, 0, mh))
                     ir1 = int(np.clip((H_fig - math.floor(bb_obj.y0)) - ax_r0, 0, mh))
                     if ir1 <= ir0 or ic1 <= ic0:
                         return 0.0
-                    return float(np.mean(base_mask[ir0:ir1, ic0:ic1]))
+                    return float(np.mean(mask_arr[ir0:ir1, ic0:ic1]))
 
                 sb_bb = _union_gid_bbox("scalebar")
                 na_bb = _union_gid_bbox("north_arrow")
                 note_bb = _union_gid_bbox("approval_note")
+                badge_bb = _union_gid_bbox("panel_badge")
                 if sb_bb is not None:
                     sb_ratio = _mask_overlap(sb_bb)
                     if sb_ratio > 0.06:
@@ -607,6 +709,40 @@ def _compute_cartography_hygiene_diagnostics(
                         min_area = max(min(sb_bb.width * sb_bb.height, other_bb.width * other_bb.height), 1.0)
                         if (inter.width * inter.height) / min_area > 0.05:
                             chrome_overlaps.append(f"{panel.name}: scalebar overlaps {other_name}")
+
+                inner_legends = []
+                for leg in ax.findobj(Legend):
+                    if getattr(leg, "axes", None) is not ax or not leg.get_visible():
+                        continue
+                    try:
+                        lbb = leg.get_window_extent(renderer)
+                    except Exception:
+                        continue
+                    if lbb is None or lbb.width <= 0 or lbb.height <= 0:
+                        continue
+                    lcx, lcy = 0.5 * (lbb.x0 + lbb.x1), 0.5 * (lbb.y0 + lbb.y1)
+                    if not ax_bb.contains(lcx, lcy):
+                        continue
+                    if badge_bb is not None and lbb.overlaps(badge_bb):
+                        inter = Bbox.intersection(lbb, badge_bb)
+                        if inter is not None:
+                            ba = max(min(lbb.width * lbb.height, badge_bb.width * badge_bb.height), 1.0)
+                            if (inter.width * inter.height) / ba > 0.02:
+                                legend_overlaps.append(f"{panel.name}: legend overlaps panel_badge")
+                    inner_legends.append((leg, lbb))
+                if inner_legends:
+                    for lg, _ in inner_legends:
+                        lg.set_visible(False)
+                    try:
+                        data_only_mask = compute_ax_ink_mask(ax, ignore_gids=ignore_with_legend)
+                    finally:
+                        for lg, _ in inner_legends:
+                            lg.set_visible(True)
+                    if data_only_mask.shape == base_mask.shape:
+                        for _, lbb in inner_legends:
+                            cov = _mask_overlap(lbb, data_only_mask)
+                            if cov > 0.22:
+                                legend_overlaps.append(f"{panel.name}: legend covers map features ({cov:.0%})")
         except Exception:
             pass
 
@@ -670,6 +806,11 @@ def _compute_cartography_hygiene_diagnostics(
     frame_overflow_texts = list(dict.fromkeys(frame_overflow_texts))[:10]
     chrome_overlaps = list(dict.fromkeys(chrome_overlaps))[:5]
     crowded_components = list(dict.fromkeys(crowded_components))[:5]
+    text_overlaps = list(dict.fromkeys(pair for _, pair in sorted(text_overlap_pairs, key=lambda x: -x[0])))[:8]
+    legend_overlaps = list(dict.fromkeys(legend_overlaps))[:5]
+    scientific_offset_axes = list(dict.fromkeys(scientific_offset_axes))[:5]
+    duplicate_badges = list(dict.fromkeys(duplicate_badges))[:5]
+    cluttered_annotations = list(dict.fromkeys(cluttered_annotations))[:5]
     return {
         "subtitle_detected_warning": bool(subtitle_candidates),
         "subtitle_candidates": subtitle_candidates[:5],
@@ -689,6 +830,16 @@ def _compute_cartography_hygiene_diagnostics(
         "clipped_texts": clipped_texts,
         "frame_overflow_warning": bool(frame_overflow_texts),
         "frame_overflow_texts": frame_overflow_texts,
+        "text_overlap_warning": bool(text_overlaps),
+        "text_overlaps": text_overlaps,
+        "legend_overlap_warning": bool(legend_overlaps),
+        "legend_overlaps": legend_overlaps,
+        "scientific_offset_warning": bool(scientific_offset_axes),
+        "scientific_offset_axes": scientific_offset_axes,
+        "duplicate_panel_badge_warning": bool(duplicate_badges),
+        "duplicate_badges": duplicate_badges,
+        "cluttered_annotation_warning": bool(cluttered_annotations),
+        "cluttered_annotations": cluttered_annotations,
     }
 
 
@@ -697,6 +848,26 @@ def _build_layout_fix_hints(layout_diag: dict[str, Any]) -> list[str]:
     hyg = layout_diag.get("hygiene") or {}
     typo = layout_diag.get("typography") or {}
     rules: tuple[tuple[bool, str], ...] = (
+        (
+            bool(hyg.get("text_overlap_warning")),
+            "Separate colliding text labels listed in hygiene.text_overlaps using adjust_text / add_leader_callouts, nudged offsets, or moving stat notes outside the map frame.",
+        ),
+        (
+            bool(hyg.get("legend_overlap_warning")),
+            "Move the legend outside the map data area (into an outer sidebar/bottom axis or genuinely empty margin) and clear panel_badge at upper left.",
+        ),
+        (
+            bool(hyg.get("scientific_offset_warning")),
+            "Clear residual 1e6/1e7 axis offsetText: call ax.set_axis_off() on locator insets or add_graticule_frame(ax, crs=...) / finalize_map_panel on coordinate maps.",
+        ),
+        (
+            bool(hyg.get("duplicate_panel_badge_warning")),
+            "Avoid duplicate (a)/(b)/(c) panel labels: either pass panel_labels=() to create_*_layout when keeping titled badges, or omit (a)/(b)/(c) from ax.set_title.",
+        ),
+        (
+            bool(hyg.get("cluttered_annotation_warning")),
+            "Keep the map face clean (Map != Report): move multi-line methodology/CRS/disclaimer text into the text summary and limit in-figure notes to 1-2 short metric lines.",
+        ),
         (
             bool(hyg.get("chrome_overlap_warning")),
             "Move scalebar/north arrow via finalize_map_panel(..., loc='auto', north_loc='auto') AFTER legends/colorbars, or pass an explicit quiet corner.",

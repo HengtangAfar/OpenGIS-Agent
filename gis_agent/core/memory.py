@@ -276,6 +276,32 @@ def make_scope(store: MemoryStore, machine: bool, qgis_version: str | None, data
 
 
 
+_MEMORY_SIGNAL_RE = re.compile(
+    r"记住|记忆|偏好|以后|默认|习惯|不要再|每次都|下次|remember|prefer|always|never\b|default|convention|from now on",
+    re.IGNORECASE,
+)
+
+
+def _has_extractable_signal(evidence: list[dict[str, Any]], session: SessionStore, messages: list[dict[str, Any]]) -> bool:
+    for item in evidence:
+        msg = item["message"]
+        if msg.get("role") == "user" and _MEMORY_SIGNAL_RE.search(str(msg.get("content") or "")):
+            return True
+    outcomes: set[bool] = set()
+    for item in evidence:
+        raw_msg = messages[item["index"]]
+        if raw_msg.get("role") != "tool":
+            continue
+        try:
+            raw_txt = session.asset_path(raw_msg["asset"]).read_text(encoding="utf-8") if "asset" in raw_msg else str(raw_msg.get("content") or "")
+            val = json.loads(raw_txt)
+        except (OSError, ValueError, TypeError):
+            continue
+        if isinstance(val, dict) and isinstance(ok := val.get("ok"), bool):
+            outcomes.add(ok)
+    return True in outcomes and False in outcomes
+
+
 def extract_memories(
     store: MemoryStore, session: SessionStore, messages: list[dict[str, Any]],
     turn: MemoryTurn, auxiliary: AuxiliaryCalls,
@@ -301,6 +327,8 @@ def extract_memories(
             evidence.append({"index": index, "message": projected[index]})
     if not evidence:
         return {"status": "no_new_evidence"}
+    if not _has_extractable_signal(evidence, session, messages):
+        return {"status": "skipped_no_signal", "added_ids": []}
     query = " ".join(item["message"].get("content", "") for item in evidence if item["message"]["role"] == "user")
     comparison = store.recall(query)
     value = auxiliary.ask("memory_extract", render_prompt("memory_extract.txt"), {"new_evidence": evidence, "existing": comparison})

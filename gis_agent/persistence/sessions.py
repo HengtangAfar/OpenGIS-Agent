@@ -203,7 +203,20 @@ class SessionStore:
     def tool_message(
         self, call_id: str, name: str, result: Any, limit: int,
     ) -> dict[str, Any]:
-        text = json_text(result)
+        view_result = result
+        if (
+            name == "run_python_script"
+            and isinstance(result, dict)
+            and result.get("ok") is True
+            and isinstance(result.get("layout_summary"), dict)
+            and result["layout_summary"].get("passed") is True
+            and isinstance(inner := result.get("result"), dict)
+            and "layout_diagnostics" in inner
+        ):
+            # Passed figures already summarize diagnostics in layout_summary and save full JSON to manifest.json
+            slim_inner = {k: inner[k] for k in ("version", "ok", "files", "preview", "manifest", "figure", "warnings") if k in inner}
+            view_result = {**result, "result": slim_inner}
+        text = json_text(view_result)
         message = {
             "role": "tool", "tool_call_id": call_id,
             "tool_name": name, "content": text,
@@ -218,7 +231,7 @@ class SessionStore:
                 "path": path.relative_to(self.root).as_posix(), "characters": len(text),
                 "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             }
-            message["content"] = result_view(result, limit, {"path": str(path)})
+            message["content"] = result_view(view_result, limit, {"path": str(path)})
         return message
 
     def _tool_value_and_source(self, message: dict[str, Any], index: int) -> tuple[Any, dict[str, Any]]:

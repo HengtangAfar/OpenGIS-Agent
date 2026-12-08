@@ -130,12 +130,27 @@ def run_python_script(
                         *[k for k, v in typo.items() if k.endswith("_warning") and v],
                         *(["excessive_margin_warning"] if diag.get("excessive_margin_warning") else []),
                     ]
-                    structured["layout_summary"] = {
+                    summary_entry: dict[str, Any] = {
                         "passed": len(warns) == 0,
                         "warnings": warns,
-                        "fix_hints": (diag.get("fix_hints") or [])[:3],
+                        "fix_hints": (diag.get("fix_hints") or [])[:5],
                         "files": m.get("files"),
                     }
+                    if warns:
+                        detail_keys = (
+                            "text_overlaps", "legend_overlaps", "scientific_offset_axes",
+                            "duplicate_badges", "cluttered_annotations", "chrome_overlaps",
+                            "crowded_components", "clipped_texts", "frame_overflow_texts",
+                            "subtitle_candidates",
+                        )
+                        details = {k: hyg[k] for k in detail_keys if hyg.get(k)}
+                        if typo.get("non_even_font_sizes"):
+                            details["non_even_font_sizes"] = typo["non_even_font_sizes"]
+                        if diag.get("excessive_edges"):
+                            details["excessive_edges"] = diag["excessive_edges"]
+                        if details:
+                            summary_entry["details"] = details
+                    structured["layout_summary"] = summary_entry
                 except Exception:
                     pass
 

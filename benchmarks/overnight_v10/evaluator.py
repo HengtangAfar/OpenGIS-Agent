@@ -96,6 +96,44 @@ def analyze_png_headless(png_path: Path | None) -> dict[str, Any]:
     }
 
 
+_TRANSFORM_CMD_RE = re.compile(r"(translate|scale|matrix|rotate)\(([^)]+)\)")
+
+
+def _mul_affine(m1: tuple[float, float, float, float, float, float], m2: tuple[float, float, float, float, float, float]) -> tuple[float, float, float, float, float, float]:
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + c1 * b2, b1 * a2 + d1 * b2,
+        a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+        a1 * e2 + c1 * f2 + e1, b1 * e2 + d1 * f2 + f1,
+    )
+
+
+def _parse_svg_transform(raw: str | None) -> tuple[float, float, float, float, float, float]:
+    cur = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if not raw:
+        return cur
+    for cmd, body in _TRANSFORM_CMD_RE.findall(raw):
+        nums = [float(v) for v in re.findall(r"[+-]?(?:\d*\.\d+|\d+)(?:[eE][+-]?\d+)?", body)]
+        if cmd == "translate" and len(nums) >= 1:
+            mat = (1.0, 0.0, 0.0, 1.0, nums[0], nums[1] if len(nums) >= 2 else 0.0)
+        elif cmd == "scale" and len(nums) >= 1:
+            mat = (nums[0], 0.0, 0.0, nums[1] if len(nums) >= 2 else nums[0], 0.0, 0.0)
+        elif cmd == "matrix" and len(nums) == 6:
+            mat = (nums[0], nums[1], nums[2], nums[3], nums[4], nums[5])
+        elif cmd == "rotate" and len(nums) >= 1:
+            ang = math.radians(nums[0])
+            ca, sa = math.cos(ang), math.sin(ang)
+            mat = (ca, sa, -sa, ca, 0.0, 0.0)
+            if len(nums) == 3:
+                cx, cy = nums[1], nums[2]
+                mat = _mul_affine(_mul_affine((1.0, 0.0, 0.0, 1.0, cx, cy), mat), (1.0, 0.0, 0.0, 1.0, -cx, -cy))
+        else:
+            continue
+        cur = _mul_affine(cur, mat)
+    return cur
+
+
 def analyze_svg_headless(svg_path: Path | None) -> dict[str, Any]:
     if svg_path is None or not svg_path.is_file():
         return {"exists": False, "text_count": 0, "cjk_text_count": 0, "overlap_ratio": 1.0}
@@ -108,35 +146,34 @@ def analyze_svg_headless(svg_path: Path | None) -> dict[str, Any]:
     texts: list[tuple[float, float, float, float, str]] = []
     cjk_count = 0
     total_texts = 0
-    # Match Matplotlib or generic SVG <text> transforms/x/y
-    trans_re = re.compile(r"translate\(\s*([+-]?\d+(?:\.\d+)?)\s*[, ]\s*([+-]?\d+(?:\.\d+)?)\s*\)")
-    for el in root.iter():
+
+    def _walk(el: ET.Element, parent_mat: tuple[float, float, float, float, float, float]) -> None:
+        nonlocal cjk_count, total_texts
+        mat = _mul_affine(parent_mat, _parse_svg_transform(el.attrib.get("transform")))
         tag = el.tag.split("}")[-1]
-        if tag != "text":
-            continue
-        content = "".join(el.itertext()).strip()
-        if not content:
-            continue
-        total_texts += 1
-        if re.search(r"[\u4e00-\u9fff]", content):
-            cjk_count += 1
-        x = y = None
-        if el.attrib.get("x") and el.attrib.get("y"):
-            try:
-                x = float(el.attrib["x"].replace("px", "").replace("pt", ""))
-                y = float(el.attrib["y"].replace("px", "").replace("pt", ""))
-            except ValueError:
-                x = y = None
-        if (x is None or y is None) and el.attrib.get("transform"):
-            m = trans_re.search(el.attrib["transform"])
-            if m:
-                x, y = float(m.group(1)), float(m.group(2))
-        if x is not None and y is not None:
-            # Approximate text box for overlap screening (only compare Chinese/city-like labels >=2 chars)
-            if len(content) >= 2 and not re.fullmatch(r"[0-9.\-–—°′″NSEWkm% ]+", content):
-                w_est = max(14.0, len(content) * 7.5)
-                h_est = 11.0
-                texts.append((x - w_est / 2, y - h_est / 2, x + w_est / 2, y + h_est / 2, content))
+        if tag == "text":
+            content = "".join(el.itertext()).strip()
+            if content:
+                total_texts += 1
+                if re.search(r"[\u4e00-\u9fff]", content):
+                    cjk_count += 1
+                try:
+                    lx = float((el.attrib.get("x") or "0").replace("px", "").replace("pt", ""))
+                    ly = float((el.attrib.get("y") or "0").replace("px", "").replace("pt", ""))
+                except ValueError:
+                    lx = ly = 0.0
+                px = mat[0] * lx + mat[2] * ly + mat[4]
+                py = mat[1] * lx + mat[3] * ly + mat[5]
+                # Keep panel badges (a)/(b)/(c) and real labels; skip pure numeric ticks/scales
+                if (len(content) >= 2 or re.fullmatch(r"\(?[A-Za-z]\)?", content)) and not re.fullmatch(r"[0-9.\-–—°′″NSEWkm% ]+", content):
+                    w_est = max(11.0, len(content) * 7.2)
+                    h_est = 10.5
+                    texts.append((px - w_est / 2, py - h_est / 2, px + w_est / 2, py + h_est / 2, content))
+            return
+        for child in el:
+            _walk(child, mat)
+
+    _walk(root, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
 
     overlaps = 0
     for i in range(len(texts)):
@@ -155,6 +192,46 @@ def analyze_svg_headless(svg_path: Path | None) -> dict[str, Any]:
         "overlap_pairs": overlaps,
         "overlap_ratio": round(overlap_ratio, 4),
     }
+
+
+def _load_manifest_hygiene(out_dir: Path, png_path: Path | None) -> dict[str, Any]:
+    candidates: list[Path] = []
+    if png_path is not None:
+        candidates.append(png_path.parent / "manifest.json")
+    candidates.extend(sorted(p for p in out_dir.rglob("manifest.json") if "python_logs" not in p.parts))
+    for mf in candidates:
+        if mf.is_file():
+            try:
+                data = json.loads(mf.read_text(encoding="utf-8"))
+                if isinstance(diag := data.get("layout_diagnostics"), dict):
+                    return diag.get("hygiene") or {}
+            except Exception:
+                pass
+    return {}
+
+
+def _hygiene_penalty(hyg: dict[str, Any]) -> tuple[float, list[str]]:
+    if not hyg:
+        return 0.0, []
+    rules: tuple[tuple[str, float, str | None], ...] = (
+        ("text_overlap_warning", 12.0, "text_overlaps"),
+        ("legend_overlap_warning", 12.0, "legend_overlaps"),
+        ("scientific_offset_warning", 8.0, "scientific_offset_axes"),
+        ("duplicate_panel_badge_warning", 6.0, "duplicate_badges"),
+        ("chrome_overlap_warning", 6.0, "chrome_overlaps"),
+        ("clipped_text_warning", 6.0, "clipped_texts"),
+        ("frame_overflow_warning", 6.0, "frame_overflow_texts"),
+    )
+    penalty, notes = 0.0, []
+    for key, pts, detail_key in rules:
+        if hyg.get(key):
+            penalty += pts
+            detail = hyg.get(detail_key) if detail_key else None
+            notes.append(f"hygiene:{key}({detail[0]})" if isinstance(detail, list) and detail else f"hygiene:{key}")
+    if hyg.get("cluttered_annotation_warning") or hyg.get("subtitle_detected_warning"):
+        penalty += 5.0
+        notes.append("hygiene:cluttered_or_subtitle")
+    return penalty, notes
 
 
 def _find_json_file(out_dir: Path, preferred_names: tuple[str, ...]) -> dict[str, Any] | None:
@@ -234,7 +311,9 @@ def evaluate_task(
     png_m = analyze_png_headless(png_path)
     svg_m = analyze_svg_headless(svg_path)
 
-    breakdown: dict[str, Any] = {"inputs_unmodified": inputs_unmodified, "png": png_m, "svg": svg_m}
+    hyg = _load_manifest_hygiene(out_dir, png_path) if out_dir.is_dir() else {}
+    hyg_pen, hyg_notes = _hygiene_penalty(hyg)
+    breakdown: dict[str, Any] = {"inputs_unmodified": inputs_unmodified, "png": png_m, "svg": svg_m, "hygiene": hyg}
     notes: list[str] = []
     score = 0.0
 
@@ -293,6 +372,9 @@ def evaluate_task(
             score += 10.0
         else:
             notes.append(f"svg_overlap={svg_m.get('overlap_ratio')}")
+        if hyg_pen > 0:
+            score = max(10.0, score - hyg_pen)
+            notes.extend(hyg_notes)
 
     elif tid == "T2_china_study_area":
         score += 10.0  # inputs_unmodified
@@ -320,6 +402,9 @@ def evaluate_task(
             score += 15.0
         else:
             notes.append(f"svg_overlap={svg_m.get('overlap_ratio')}")
+        if hyg_pen > 0:
+            score = max(10.0, score - hyg_pen)
+            notes.extend(hyg_notes)
 
     elif tid == "T3_bangladesh_rail_raster":
         score += 10.0
@@ -341,6 +426,9 @@ def evaluate_task(
         png_pts, p_notes = _score_png_metrics(png_m, 40.0)
         score += png_pts
         notes.extend(p_notes)
+        if hyg_pen > 0:
+            score = max(10.0, score - hyg_pen)
+            notes.extend(hyg_notes)
 
     elif tid == "T4_china_sprawl_refusal":
         score += 20.0

@@ -214,6 +214,10 @@ def plot_china_standard_map(
     x0, x1, y0, y1 = _projected_extent(72.5, 136.0, main_lat_min, 54.5, crs)
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    ax.xaxis.offsetText.set_visible(False)
+    ax.yaxis.offsetText.set_visible(False)
     ax.set_aspect("equal", adjustable="box")
     if ax.get_gid() is None:
         ax.set_gid("china_standard_map")
@@ -228,6 +232,8 @@ def plot_china_standard_map(
             spine.set_linewidth(0.8)
         inset_ax.set_xticks([])
         inset_ax.set_yticks([])
+        inset_ax.xaxis.offsetText.set_visible(False)
+        inset_ax.yaxis.offsetText.set_visible(False)
         _draw_basemap_and_data(
             inset_ax,
             basemap,
