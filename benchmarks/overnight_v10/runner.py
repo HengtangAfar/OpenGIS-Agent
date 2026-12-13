@@ -328,8 +328,14 @@ def _run_opengis_task(task: dict[str, Any], cfg: AppConfig, run_tag: str) -> dic
 
 def run_benchmark(mode: str, run_name: str, task_filter: list[str] | None = None) -> dict[str, Any]:
     _check_budget()
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", run_name):
+        raise ValueError(f"非法 run_name（仅允许字母/数字/._-）：{run_name!r}")
     cfg = AppConfig.from_env(REPO_ROOT)
-    run_root = (OUT_ROOT / run_name).resolve()
+    out_base = OUT_ROOT.resolve()
+    run_root = (out_base / run_name).resolve()
+    if run_root == out_base or not run_root.is_relative_to(out_base):
+        raise ValueError(f"run_root 越界：{run_root}")
     if run_root.exists():
         shutil.rmtree(run_root)
     run_root.mkdir(parents=True, exist_ok=True)

@@ -678,11 +678,12 @@ def _read_sibling_manifest_diagnostics(figure_path: Path) -> dict[str, Any] | No
 
 
 def _norm_path(raw: str) -> str:
-    clean = raw.split("|layername=", 1)[0]
+    clean, sep, layer_part = raw.partition("|layername=")
     try:
-        return os.path.normcase(str(Path(clean).expanduser().resolve()))
+        base = os.path.normcase(str(Path(clean).expanduser().resolve()))
     except OSError:
-        return os.path.normcase(clean)
+        base = os.path.normcase(clean)
+    return f"{base}{sep}{layer_part}" if sep else base
 
 
 def _safe_tool_payload(store: SessionStore, item: dict[str, Any]) -> Any:
@@ -929,9 +930,32 @@ def _artifact_diagnostics(
                     if isinstance(val, str) and any(val.lower().endswith(ext) for ext in (".gpkg", ".tif", ".tiff", ".shp", ".geojson")):
                         last_failed.add(_norm_path(val))
         elif name in {"summarize_fields", "inspect_data", "check_spatial_relation"} and payload.get("ok") is True:
+            rel_failed = (
+                name == "check_spatial_relation"
+                and (
+                    payload.get("passed") is False
+                    or int(payload.get("violations") or 0) > 0
+                    or int(payload.get("missing_key") or 0) > 0
+                    or int(payload.get("empty_geometry") or 0) > 0
+                )
+            )
             for key in ("source", "reference"):
                 if isinstance(args.get(key), str):
-                    verified_after.add(_norm_path(args[key]))
+                    norm = _norm_path(args[key])
+                    if rel_failed:
+                        verified_after.discard(norm)
+                        anomalies_by_path.setdefault(norm, []).append({
+                            "level": "warning",
+                            "code": "SPATIAL_RELATION_VIOLATION",
+                            "message": (
+                                f"check_spatial_relation({payload.get('relation')}) 检出异常："
+                                f"violations={payload.get('violations', 0)}, "
+                                f"missing_key={payload.get('missing_key', 0)}, "
+                                f"empty_geometry={payload.get('empty_geometry', 0)}"
+                            ),
+                        })
+                    else:
+                        verified_after.add(norm)
             for src in args.get("sources") or ():
                 if isinstance(src, str):
                     verified_after.add(_norm_path(src))

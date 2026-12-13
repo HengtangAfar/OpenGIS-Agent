@@ -66,11 +66,14 @@ def micro_result_view(result: Any, source: dict[str, Any]) -> str:
         for key in (
             "ok", "returncode", "status", "algorithm_id", "path",
             "stdout_path", "stderr_path", "timed_out", "ready", "candidate_id",
+            "count", "feature_count", "crs", "warnings", "anomalies", "layout_summary",
         ):
             if key in result:
                 view[key] = result[key]
         outputs = result.get("outputs")
-        if isinstance(outputs, list) and outputs:
+        if isinstance(outputs, dict) and outputs:
+            view["output_files"] = {str(k): str(v) for k, v in outputs.items()}
+        elif isinstance(outputs, list) and outputs:
             paths = [
                 item["path"] if isinstance(item, dict) and isinstance(item.get("path"), str) else str(item)
                 for item in outputs

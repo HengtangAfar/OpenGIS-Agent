@@ -104,6 +104,15 @@ def terminate_process_tree(process: subprocess.Popen[Any]) -> None:
         process.kill()
 
 
+def _sanitize_worker_env(env: dict[str, str]) -> dict[str, str]:
+    """Strip sensitive API keys/tokens from worker subprocesses while preserving GIS/runtime vars."""
+    blocked_substrings = ("API_KEY", "SECRET_KEY", "ACCESS_TOKEN", "AUTH_TOKEN")
+    return {
+        k: v for k, v in env.items()
+        if k.startswith(("GIS_AGENT_", "QGIS_", "QT_")) or not any(s in k.upper() for s in blocked_substrings)
+    }
+
+
 def run_process(
     command: list[str],
     *,
@@ -125,12 +134,13 @@ def run_process(
     deadline = started + timeout_sec
     timed_out = False
     cancelled = False
+    safe_env = _sanitize_worker_env(env)
 
     with stdout_path.open("wb") as stdout_file, stderr_path.open("wb") as stderr_file:
         process = subprocess.Popen(
             command,
             cwd=cwd,
-            env=env,
+            env=safe_env,
             stdout=stdout_file,
             stderr=stderr_file,
             creationflags=flags,

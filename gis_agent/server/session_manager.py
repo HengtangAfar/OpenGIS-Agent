@@ -408,48 +408,54 @@ class SessionManager:
             cancel_event = Event()
             rt.cancel_event = cancel_event
 
-        output_dir = cfg.output_root / session_id
-        ws_ctx = self._build_workspace_context(raw_context, output_dir)
-        store = SessionStore(cfg.session_root, session_id)
-        if not store.path.exists():
-            store.create()
+        try:
+            output_dir = cfg.output_root / session_id
+            ws_ctx = self._build_workspace_context(raw_context, output_dir)
+            store = SessionStore(cfg.session_root, session_id)
+            if not store.path.exists():
+                store.create()
 
-        def on_event(ev: AgentEvent) -> None:
-            self._publish_sse(session_id, ev.type, ev.payload)
-            if ev.type == "model_replied":
-                usage = _estimate_usage_from_calls(_calls_path(store))
-                self._publish_sse(session_id, "usage_updated", usage)
+            def on_event(ev: AgentEvent) -> None:
+                self._publish_sse(session_id, ev.type, ev.payload)
+                if ev.type == "model_replied":
+                    usage = _estimate_usage_from_calls(_calls_path(store))
+                    self._publish_sse(session_id, "usage_updated", usage)
 
-        def worker() -> None:
-            try:
-                with self.conversation_factory(
-                    cfg,
-                    session_id,
-                    api_key=api_key,
-                    on_event=on_event,
-                    workspace_context=ws_ctx,
-                    cancel_event=cancel_event,
-                ) as conv:
-                    if mode == "send":
-                        outcome = conv.send(text)
-                    elif mode == "reply":
-                        outcome = conv.reply(text, request_id=request_id)
-                    else:
-                        outcome = conv.resume()
-                self._publish_sse(
-                    session_id,
-                    "session_settled",
-                    {"outcome": outcome, "usage": _estimate_usage_from_calls(_calls_path(store))},
-                )
-            except Exception as error:
-                self._publish_sse(session_id, "error", {"error": str(error)})
-            finally:
-                with rt.lock:
-                    rt.busy = False
-                    rt.cancel_event = None
+            def worker() -> None:
+                try:
+                    with self.conversation_factory(
+                        cfg,
+                        session_id,
+                        api_key=api_key,
+                        on_event=on_event,
+                        workspace_context=ws_ctx,
+                        cancel_event=cancel_event,
+                    ) as conv:
+                        if mode == "send":
+                            outcome = conv.send(text)
+                        elif mode == "reply":
+                            outcome = conv.reply(text, request_id=request_id)
+                        else:
+                            outcome = conv.resume()
+                    self._publish_sse(
+                        session_id,
+                        "session_settled",
+                        {"outcome": outcome, "usage": _estimate_usage_from_calls(_calls_path(store))},
+                    )
+                except Exception as error:
+                    self._publish_sse(session_id, "error", {"error": str(error)})
+                finally:
+                    with rt.lock:
+                        rt.busy = False
+                        rt.cancel_event = None
 
-        Thread(target=worker, daemon=True, name=f"opengis-worker-{session_id}").start()
-        return {"ok": True, "session_id": session_id, "accepted": True}
+            Thread(target=worker, daemon=True, name=f"opengis-worker-{session_id}").start()
+            return {"ok": True, "session_id": session_id, "accepted": True}
+        except Exception:
+            with rt.lock:
+                rt.busy = False
+                rt.cancel_event = None
+            raise
 
     def send_message(self, session_id: str, text: str, workspace_context: dict[str, Any] | None = None) -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip():

@@ -30,17 +30,18 @@ def collect_qgis_context(iface: Any) -> dict[str, Any]:
     except Exception:
         pass
 
-    selected_sources = [lyr.source().split("|", 1)[0] for lyr in (iface.layerTreeView().selectedLayers() or [])]
+    selected_sources = [lyr.source() for lyr in (iface.layerTreeView().selectedLayers() or []) if lyr.source()]
     visible_sources = [
-        lyr.source().split("|", 1)[0]
+        lyr.source()
         for lyr in project.mapLayers().values()
+        if lyr.source()
     ]
     return build_qgis_workspace_context(
         selected_sources=selected_sources,
         visible_sources=visible_sources,
         extent_wgs84=extent_wgs84,
         active_crs=active_crs,
-        project_path=proj_dir,
+        project_path=proj_file or proj_dir,
     )
 
 

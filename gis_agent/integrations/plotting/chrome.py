@@ -388,6 +388,7 @@ def add_scalebar_and_north(
     *,
     crs_units: str = "metre",
     lat_center: float | None = None,
+    crs: Any = None,
     loc: str = "lower left",
     scale: bool = True,
     north: bool = True,
@@ -417,6 +418,23 @@ def add_scalebar_and_north(
     units_norm = crs_units.strip().lower()
     if units_norm in {"metre", "meter", "metres", "meters", "m"}:
         dx_metres = span_x
+        if crs is not None:
+            try:
+                from pyproj import CRS, Geod, Transformer
+
+                src_crs = CRS.from_user_input(crs)
+                if not src_crs.is_geographic:
+                    xm = 0.5 * (float(xlim[0]) + float(xlim[1]))
+                    ym = 0.5 * (float(ylim[0]) + float(ylim[1]))
+                    tf = Transformer.from_crs(src_crs, "EPSG:4326", always_xy=True)
+                    lon0, lat0 = tf.transform(float(xlim[0]), ym)
+                    lon1, lat1 = tf.transform(float(xlim[1]), ym)
+                    if all(math.isfinite(v) for v in (lon0, lat0, lon1, lat1)):
+                        _, _, geod_dist = Geod(ellps="WGS84").inv(lon0, lat0, lon1, lat1)
+                        if math.isfinite(geod_dist) and geod_dist > 0:
+                            dx_metres = float(geod_dist)
+            except Exception:
+                pass
     elif units_norm in {"km", "kilometre", "kilometres", "kilometer", "kilometers"}:
         dx_metres = span_x * 1000.0
     elif units_norm in {"degree", "degrees", "deg"}:

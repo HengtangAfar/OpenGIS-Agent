@@ -44,28 +44,19 @@ def _inspect_skill_detail(name: str | None = None) -> dict[str, Any]:
 
 
 def _check_cartography_figure(manifest_path: str) -> dict[str, Any]:
-    target = Path(manifest_path).expanduser().resolve()
-    if not target.is_file():
-        return {"ok": False, "error": f"未找到 manifest 文件：{target}"}
-    try:
-        data = json.loads(target.read_text(encoding="utf-8"))
-    except Exception as exc:
-        return {"ok": False, "error": f"manifest 解析失败：{exc}"}
-    diag = data.get("layout_diagnostics") or {}
-    hyg = diag.get("hygiene") or {}
-    typo = diag.get("typography") or {}
-    active_warnings = [
-        *[k for k, v in hyg.items() if k.endswith("_warning") and v],
-        *[k for k, v in typo.items() if k.endswith("_warning") and v],
-        *(["excessive_margin_warning"] if diag.get("excessive_margin_warning") else []),
-    ]
+    from gis_agent.integrations.plotting.runtime import parse_manifest_hygiene
+
+    parsed = parse_manifest_hygiene(manifest_path)
+    if not parsed.get("ok"):
+        return parsed
     return {
         "ok": True,
-        "passed": len(active_warnings) == 0,
-        "active_warnings": active_warnings,
-        "fix_hints": diag.get("fix_hints") or [],
-        "figure": data.get("figure"),
-        "files": data.get("files"),
+        "passed": parsed["passed"],
+        "active_warnings": parsed["warnings"],
+        "fix_hints": parsed["fix_hints"],
+        "details": parsed.get("details") or {},
+        "figure": parsed.get("figure"),
+        "files": parsed.get("files"),
     }
 
 
@@ -131,16 +122,22 @@ def build_harness_tools(project: Path, *, enable_python: bool = True) -> dict[st
     )
 
     if config.qgis is not None:
-        client = QGISClient(config.qgis.process_launcher)
-        catalog = load_catalog(client)
-        cache: dict[str, dict[str, Any]] = {}
-        tools["search_qgis_tools"] = make_search_tool(catalog, client, cache)
-        tools["run_qgis_algorithm"] = make_run_qgis_tool(client, catalog, cache)
+        try:
+            client = QGISClient(config.qgis.process_launcher)
+            catalog = load_catalog(client)
+            cache: dict[str, dict[str, Any]] = {}
+            tools["search_qgis_tools"] = make_search_tool(catalog, client, cache)
+            tools["run_qgis_algorithm"] = make_run_qgis_tool(client, catalog, cache)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("QGIS MCP tools skipped on startup: %s", exc)
 
     if config.arcgis_pro is not None:
-        arc_client = ArcGISProClient(config.arcgis_pro.propy_launcher)
-        for arc_tool in make_arcgis_tools(arc_client):
-            tools[arc_tool.name] = arc_tool
+        try:
+            arc_client = ArcGISProClient(config.arcgis_pro.propy_launcher)
+            for arc_tool in make_arcgis_tools(arc_client):
+                tools[arc_tool.name] = arc_tool
+        except Exception as exc:
+            logging.getLogger(__name__).warning("ArcGIS Pro MCP tools skipped on startup: %s", exc)
 
     return tools
 
@@ -241,14 +238,21 @@ class MCPServer:
                 raw_body = stripped
             try:
                 payload = json.loads(raw_body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError) as error:
-                response: dict[str, Any] | None = {
+                if not isinstance(payload, dict):
+                    raise ValueError("JSON-RPC payload must be a JSON object")
+                response = self.handle_message(payload)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
+                response = {
                     "jsonrpc": "2.0",
                     "id": None,
                     "error": {"code": -32700, "message": f"JSON 解析错误：{error}"},
                 }
-            else:
-                response = self.handle_message(payload)
+            except Exception as error:
+                response = {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id") if isinstance(locals().get("payload"), dict) else None,
+                    "error": {"code": -32603, "message": f"MCP 内部错误：{error}"},
+                }
             if response is not None:
                 encoded = json.dumps(response, ensure_ascii=False).encode("utf-8")
                 if use_header:

@@ -64,6 +64,9 @@ def grass_flow_accumulation(direction: np.ndarray, *, include_self: bool = True)
             in_degree[nr, nc] -= 1
             if in_degree[nr, nc] == 0:
                 queue.append((nr, nc))
+    cycle_cells = int(np.sum(in_degree > 0))
+    if cycle_cells > 0:
+        raise ValueError(f"Detected {cycle_cells} cyclic cell(s) in D8 flow-direction grid.")
     return acc
 
 
@@ -97,10 +100,17 @@ def connected_inundation_volume(
     seed: tuple[int, int],
     water_level: float,
     cell_area: float,
+    *,
+    nodata: float | None = None,
+    valid_mask: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Compute hydraulically connected flood volume vs naive elevation threshold."""
     rows, cols = dem.shape
     valid = np.isfinite(dem)
+    if nodata is not None:
+        valid &= ~np.isclose(dem, float(nodata), rtol=1e-7, atol=1e-12)
+    if valid_mask is not None:
+        valid &= np.asarray(valid_mask, dtype=bool)
     naive_mask = valid & (dem <= water_level)
 
     connected = np.zeros_like(naive_mask)

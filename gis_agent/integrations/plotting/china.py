@@ -191,7 +191,7 @@ def plot_china_standard_map(
         if projected_data.crs is not None:
             projected_data = projected_data.to_crs(crs)
         else:
-            projected_data = projected_data.set_crs(crs)
+            raise ValueError("plot_china_standard_map 要求 data_gdf 显式声明源 CRS，禁止对缺失 CRS 的数据盲贴目标投影。")
 
     _draw_basemap_and_data(
         ax,
@@ -218,7 +218,8 @@ def plot_china_standard_map(
     ax.set_yticks([])
     ax.xaxis.offsetText.set_visible(False)
     ax.yaxis.offsetText.set_visible(False)
-    ax.set_aspect("equal", adjustable="box")
+    adjustable = "datalim" if (ax.figure is not None and len(ax.figure.axes) > 1) else "box"
+    ax.set_aspect("equal", adjustable=adjustable)
     if ax.get_gid() is None:
         ax.set_gid("china_standard_map")
 

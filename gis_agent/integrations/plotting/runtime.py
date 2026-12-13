@@ -16,8 +16,9 @@ import matplotlib
 from matplotlib import colors as mcolors
 from matplotlib import font_manager
 from matplotlib.axes import Axes
-from matplotlib.collections import PathCollection
+from matplotlib.collections import LineCollection, PatchCollection, PathCollection, PolyCollection
 from matplotlib.figure import Figure
+from matplotlib.image import AxesImage
 from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
 from matplotlib.text import Annotation, Text
@@ -648,6 +649,8 @@ def _compute_cartography_hygiene_diagnostics(
 
     # 7. 装饰物 & 图例压盖底图 / 互相撞车检测（scalebar / north_arrow / approval_note / legend）
     chrome_overlaps: list[str] = []
+    chrome_zone_issues: list[str] = []
+    unhaloed_labels: list[str] = []
     if map_panels:
         try:
             from gis_agent.integrations.plotting.primitives import compute_ax_ink_mask
@@ -747,8 +750,144 @@ def _compute_cartography_hygiene_diagnostics(
                             cov_pad = _mask_overlap(padded_lbb, data_only_mask)
                             if cov > 0.16 or (cov > 0.05 and cov_pad > 0.22):
                                 legend_overlaps.append(f"{panel.name}: legend covers or crowds map features ({cov:.0%})")
+                    # 关键边界线（zorder >= 6.5，如省界红线）即使面积占比小也不允许被图例压过
+                    hi_artists = [
+                        ch for ch in ax.get_children()
+                        if ch.get_visible() and getattr(ch, "get_zorder", lambda: 0)() >= 6.5
+                        and getattr(ch, "get_gid", lambda: None)() not in ignore_with_legend
+                        and not isinstance(ch, (Legend, Text))
+                    ]
+                    if hi_artists:
+                        toggled = [ch for ch in ax.get_children() if ch.get_visible() and ch not in hi_artists and getattr(ch, "get_gid", lambda: None)() not in ignore_with_legend and not isinstance(ch, Legend)]
+                        for ch in toggled:
+                            ch.set_visible(False)
+                        for lg, _ in inner_legends:
+                            lg.set_visible(False)
+                        try:
+                            hi_mask = compute_ax_ink_mask(ax, ignore_gids=ignore_with_legend)
+                        finally:
+                            for ch in toggled:
+                                ch.set_visible(True)
+                            for lg, _ in inner_legends:
+                                lg.set_visible(True)
+                        if hi_mask.shape == base_mask.shape:
+                            for _, lbb in inner_legends:
+                                if _mask_overlap(lbb, hi_mask) > 0.015:
+                                    legend_overlaps.append(f"{panel.name}: legend crosses key boundary line")
+
+                # 图例整框 vs 地图内部文字碰撞（包含 fig.legends 与 ax.legend）
+                all_fig_legends = [
+                    lg for lg in [*ax.findobj(Legend), *getattr(figure, "legends", [])]
+                    if lg.get_visible()
+                ]
+                for lg in all_fig_legends:
+                    try:
+                        lbb = lg.get_window_extent(renderer)
+                    except Exception:
+                        continue
+                    if lbb is None or lbb.width <= 0 or lbb.height <= 0 or not lbb.overlaps(ax_bb):
+                        continue
+                    for txt in ax.texts:
+                        if not txt.get_visible() or id(txt) in inactive_ids or id(txt) in legend_text_owner:
+                            continue
+                        if txt.get_gid() in {"graticule_labels", "graticule_ticks"}:
+                            continue
+                        tstr = txt.get_text().strip()
+                        if not tstr:
+                            continue
+                        try:
+                            tbb = txt.get_window_extent(renderer)
+                        except Exception:
+                            continue
+                        if tbb is None or not lbb.overlaps(tbb):
+                            continue
+                        inter = Bbox.intersection(lbb, tbb)
+                        if inter is not None and inter.width > 2.5 and inter.height > 2.5:
+                            tarea = max(tbb.width * tbb.height, 1.0)
+                            if (inter.width * inter.height) / tarea > 0.08:
+                                legend_overlaps.append(f"{panel.name}: legend hides label '{tstr.splitlines()[0][:20]}'")
+
+                # 装饰物物理半区核验（指北针应在上半区，比例尺应在下半区）
+                if na_bb is not None:
+                    na_ry = (0.5 * (na_bb.y0 + na_bb.y1) - ax_bb.y0) / max(ax_bb.height, 1.0)
+                    if na_ry < 0.45:
+                        chrome_zone_issues.append(f"{panel.name}: north_arrow in lower half (rel_y={na_ry:.2f}); move to upper zone")
+                if sb_bb is not None:
+                    sb_ry = (0.5 * (sb_bb.y0 + sb_bb.y1) - ax_bb.y0) / max(ax_bb.height, 1.0)
+                    if sb_ry > 0.55:
+                        chrome_zone_issues.append(f"{panel.name}: scalebar in upper half (rel_y={sb_ry:.2f}); move to lower zone")
+
+                # 地图内部单行标签缺失白色光晕检测
+                if ax.get_gid() not in {"locator_inset", "south_china_sea_inset"}:
+                    has_geo_fills = any(
+                        getattr(ch, "get_visible", lambda: False)()
+                        and isinstance(ch, (PolyCollection, PatchCollection, LineCollection, PathCollection, AxesImage))
+                        for ch in ax.get_children()
+                    )
+                    if has_geo_fills:
+                        for txt in ax.texts:
+                            if not txt.get_visible() or id(txt) in inactive_ids or id(txt) in legend_text_owner:
+                                continue
+                            if txt.get_gid() in {"panel_badge", "graticule_labels", "graticule_ticks", "scalebar", "north_arrow", "approval_note"}:
+                                continue
+                            tstr = txt.get_text().strip()
+                            if not tstr or "\n" in tstr or txt.get_path_effects():
+                                continue
+                            try:
+                                tbb = txt.get_window_extent(renderer)
+                            except Exception:
+                                continue
+                            if tbb is not None and ax_bb.contains(0.5 * (tbb.x0 + tbb.x1), 0.5 * (tbb.y0 + tbb.y1)):
+                                unhaloed_labels.append(tstr[:24])
         except Exception:
             pass
+
+    # 7c. 同画布重复图例检测 & 面板/侧栏对齐、框线一致性检测
+    duplicate_legends: list[str] = []
+    alignment_issues: list[str] = []
+    try:
+        vis_legends: list[tuple[str, set[str]]] = []
+        stop_words = {"the", "and", "with", "within", "total", "area", "per", "line"}
+        for idx_lg, lg in enumerate([*figure.findobj(Legend), *getattr(figure, "legends", [])]):
+            if not lg.get_visible():
+                continue
+            tokens: set[str] = set()
+            for t in lg.get_texts():
+                clean_t = re.sub(r"\([^)]*\)", "", t.get_text().lower()).strip()
+                for tok in re.findall(r"[a-z]{3,}|[\u4e00-\u9fff]{2,}", clean_t):
+                    if tok not in stop_words:
+                        tokens.add(tok)
+            if tokens:
+                vis_legends.append((f"legend_{idx_lg}", tokens))
+        for i in range(len(vis_legends)):
+            for j in range(i + 1, len(vis_legends)):
+                shared = sorted(vis_legends[i][1] & vis_legends[j][1])
+                if len(shared) >= 2 or (shared and (vis_legends[i][1] <= vis_legends[j][1] or vis_legends[j][1] <= vis_legends[i][1])):
+                    duplicate_legends.append(f"duplicate legends share entries: {shared[:4]}")
+
+        # 框线语言一致性 & 侧栏左对齐检测
+        rect_panels = [
+            p.axes for p in map_panels
+            if p.axes.get_visible() and p.axes.get_gid() != "south_china_sea_inset"
+            and type(getattr(p.axes, "patch", None)).__name__ != "Circle"
+        ]
+        if len(rect_panels) >= 2:
+            framed = [
+                bool(getattr(ax, "axison", True) and any(sp.get_visible() for sp in ax.spines.values()))
+                for ax in rect_panels
+            ]
+            if any(framed) and not all(framed):
+                alignment_issues.append("inconsistent outer frame spines across map panels")
+            pos_list = [ax.get_position() for ax in rect_panels]
+            for i in range(len(pos_list)):
+                for j in range(i + 1, len(pos_list)):
+                    pa, pb = pos_list[i], pos_list[j]
+                    if abs(pa.y0 - pb.y0) < 0.03 and 0.006 < abs(pa.y1 - pb.y1) < 0.05:
+                        alignment_issues.append("sibling row panels misaligned at top edge")
+                    if abs(pa.x0 - pb.x0) < 0.03 and 0.006 < abs(pa.width - pb.width) < 0.05:
+                        alignment_issues.append("sibling column panels misaligned in width")
+    except Exception:
+        pass
 
     # 7b. 图例点符号与图内实际图层符号一致性检测（防止图内三角 ^ 与图例圆点 o 脱节）
     legend_symbol_mismatches: list[str] = []
@@ -885,6 +1024,10 @@ def _compute_cartography_hygiene_diagnostics(
     duplicate_badges = list(dict.fromkeys(duplicate_badges))[:5]
     cluttered_annotations = list(dict.fromkeys(cluttered_annotations))[:5]
     legend_symbol_mismatches = list(dict.fromkeys(legend_symbol_mismatches))[:5]
+    chrome_zone_issues = list(dict.fromkeys(chrome_zone_issues))[:5]
+    unhaloed_labels = list(dict.fromkeys(unhaloed_labels))[:8]
+    duplicate_legends = list(dict.fromkeys(duplicate_legends))[:4]
+    alignment_issues = list(dict.fromkeys(alignment_issues))[:5]
     return {
         "subtitle_detected_warning": bool(subtitle_candidates),
         "subtitle_candidates": subtitle_candidates[:5],
@@ -916,6 +1059,14 @@ def _compute_cartography_hygiene_diagnostics(
         "cluttered_annotations": cluttered_annotations,
         "legend_symbol_mismatch_warning": bool(legend_symbol_mismatches),
         "legend_symbol_mismatches": legend_symbol_mismatches,
+        "chrome_zone_warning": bool(chrome_zone_issues),
+        "chrome_zone_issues": chrome_zone_issues,
+        "missing_halo_warning": bool(unhaloed_labels),
+        "unhaloed_labels": unhaloed_labels,
+        "duplicate_legend_warning": bool(duplicate_legends),
+        "duplicate_legends": duplicate_legends,
+        "panel_alignment_warning": bool(alignment_issues),
+        "alignment_issues": alignment_issues,
     }
 
 
@@ -931,6 +1082,22 @@ def _build_layout_fix_hints(layout_diag: dict[str, Any]) -> list[str]:
         (
             bool(hyg.get("legend_overlap_warning")),
             "Move the legend outside the map data area (into an outer sidebar/bottom axis or genuinely empty margin) and clear panel_badge at upper left.",
+        ),
+        (
+            bool(hyg.get("duplicate_legend_warning")),
+            "Remove duplicate legend boxes (keep one unified legend cleanly outside or in an empty sea margin).",
+        ),
+        (
+            bool(hyg.get("chrome_zone_warning")),
+            "Keep north arrow in upper half and scalebar in lower half (let finalize_map_panel(..., loc='auto', north_loc='auto') choose safe zones).",
+        ),
+        (
+            bool(hyg.get("missing_halo_warning")),
+            "Add white halo path_effects=[withStroke(linewidth=2.4, foreground='#ffffff')] to map labels listed in hygiene.unhaloed_labels.",
+        ),
+        (
+            bool(hyg.get("panel_alignment_warning")),
+            "Keep outer panel spines consistent across map panels (use set_xticks/yticks([]) instead of set_axis_off(), and adjustable='datalim').",
         ),
         (
             bool(hyg.get("legend_symbol_mismatch_warning")),
@@ -1000,6 +1167,80 @@ def _build_layout_fix_hints(layout_diag: dict[str, Any]) -> list[str]:
     return [hint for triggered, hint in rules if triggered]
 
 
+def _infer_map_panels(figure: Figure) -> tuple[MapPanel, ...]:
+    """当调用方未传 map_panels 时自动识别画布中的地图面板，防止漏传参数绕过体检。"""
+    skip_gids = {"colorbar", "legend", "bivariate_legend", "size_legend"}
+    geo_gids = {"china_standard_map", "south_china_sea_inset", "locator_inset", "main"}
+    chrome_gids = {"scalebar", "north_arrow", "graticule_ticks", "graticule_labels", "panel_badge"}
+    inferred: list[MapPanel] = []
+    for idx, ax in enumerate(figure.axes):
+        if not ax.get_visible() or not ax.has_data():
+            continue
+        gid = ax.get_gid()
+        if gid in skip_gids:
+            continue
+        if any(type(c).__name__ == "BarContainer" for c in getattr(ax, "containers", [])):
+            continue
+        has_chrome = any(getattr(ch, "get_gid", lambda: None)() in chrome_gids for ch in ax.get_children())
+        is_equal = ax.get_aspect() in (1.0, "equal")
+        has_geo_artist = any(
+            isinstance(ch, (PolyCollection, PatchCollection, LineCollection, PathCollection, AxesImage))
+            for ch in ax.get_children()
+        )
+        if gid in geo_gids or has_chrome or (is_equal and has_geo_artist):
+            x0, x1 = sorted(map(float, ax.get_xlim()))
+            y0, y1 = sorted(map(float, ax.get_ylim()))
+            inferred_crs = "EPSG:4326" if (-185.0 <= x0 and x1 <= 185.0 and -95.0 <= y0 and y1 <= 95.0) else "EPSG:3857"
+            inferred.append(MapPanel(str(gid or f"auto_map_{idx}"), ax, inferred_crs))
+    return tuple(inferred)
+
+
+def parse_manifest_hygiene(manifest_or_path: dict[str, Any] | str | Path) -> dict[str, Any]:
+    """统一解析 manifest.json 的制图卫生与排版告警，供 Python 工具、MCP、Studio 与评测共用。"""
+    if isinstance(manifest_or_path, (str, Path)):
+        target = Path(manifest_or_path).expanduser().resolve()
+        if not target.is_file():
+            return {"ok": False, "error": f"未找到 manifest 文件：{target}"}
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {"ok": False, "error": f"manifest 解析失败：{exc}"}
+    elif isinstance(manifest_or_path, dict):
+        data = manifest_or_path
+    else:
+        return {"ok": False, "error": "manifest 参数类型无效。"}
+
+    diag = data.get("layout_diagnostics") or {}
+    hyg = diag.get("hygiene") or {}
+    typo = diag.get("typography") or {}
+    warnings = [
+        *[k for k, v in hyg.items() if k.endswith("_warning") and v],
+        *[k for k, v in typo.items() if k.endswith("_warning") and v],
+        *(["excessive_margin_warning"] if diag.get("excessive_margin_warning") else []),
+    ]
+    detail_keys = (
+        "text_overlaps", "legend_overlaps", "legend_symbol_mismatches", "chrome_zone_issues",
+        "unhaloed_labels", "duplicate_legends", "alignment_issues",
+        "scientific_offset_axes", "duplicate_badges", "cluttered_annotations",
+        "chrome_overlaps", "crowded_components", "clipped_texts", "frame_overflow_texts",
+        "subtitle_candidates",
+    )
+    details = {k: hyg[k] for k in detail_keys if hyg.get(k)}
+    if typo.get("non_even_font_sizes"):
+        details["non_even_font_sizes"] = typo["non_even_font_sizes"]
+    if diag.get("excessive_edges"):
+        details["excessive_edges"] = diag["excessive_edges"]
+    return {
+        "ok": True,
+        "passed": len(warnings) == 0,
+        "warnings": warnings,
+        "fix_hints": (diag.get("fix_hints") or [])[:5],
+        "details": details,
+        "figure": data.get("figure"),
+        "files": data.get("files"),
+    }
+
+
 def export_figure(
     figure: Figure, output_dir: str | Path, *, formats: tuple[str, ...] = ("png",),
     dpi: int = 300, inputs: tuple[str | Path, ...] = (), map_panels: tuple[MapPanel, ...] = (),
@@ -1011,6 +1252,8 @@ def export_figure(
     width, height = map(float, figure.get_size_inches())
     if any(not math.isfinite(value) or value <= 0 for value in (width, height)):
         raise ValueError("画布尺寸必须有限且大于零。")
+    if not map_panels:
+        map_panels = _infer_map_panels(figure)
     for panel in map_panels:
         if panel.axes.figure is not figure or not panel.crs or not panel.axes.has_data():
             raise ValueError(f"地图面板需要属于当前Figure，含实际图元并声明显示CRS：{panel.name}")

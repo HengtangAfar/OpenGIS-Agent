@@ -2073,6 +2073,102 @@ def test_v10_2_world_context_symbol_match_and_frame_consistency(tmp_path: Path) 
     assert ok_hyg["scientific_offset_warning"] is False, ok_hyg
 
 
+def test_v10_3_p0_p1_and_verify_radar(tmp_path: Path) -> None:
+    """V10.3 P0/P1 安全与口径修复 + 零逃逸对象级 Verify 视觉雷达单测。"""
+    import importlib.util
+    from functools import partial
+    import geopandas as gpd
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from matplotlib.patches import Patch
+    from shapely.geometry import Polygon
+
+    from gis_agent.integrations.plotting import (
+        MapPanel,
+        add_scalebar_and_north,
+        configure_plotting,
+        export_figure,
+        plot_china_standard_map,
+    )
+    from gis_agent.tools.base import Tool
+
+    # 1) P0-02: Tool.run rejects partial-bound override and undeclared properties
+    def _dummy(path: str, *, protected_paths: tuple[str, ...] = ("/locked",)) -> dict:
+        return {"ok": True, "path": path, "protected": protected_paths}
+
+    t = Tool(
+        name="dummy",
+        description="d",
+        parameters={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False},
+        function=partial(_dummy, protected_paths=("/locked",)),
+    )
+    assert t.run({"path": "a", "protected_paths": []})["ok"] is False
+    assert t.run({"path": "a", "extra": 1})["ok"] is False
+    assert t.run({"path": "a"})["ok"] is True
+
+    # 2) P0-05: plot_china_standard_map rejects data_gdf with crs=None
+    fig_crs, ax_crs = plt.subplots()
+    try:
+        no_crs_gdf = gpd.GeoDataFrame({"v": [1.0]}, geometry=[Polygon([(118, 31), (119, 31), (119, 32), (118, 32)])])
+        with pytest.raises(ValueError, match="CRS"):
+            plot_china_standard_map(ax_crs, data_gdf=no_crs_gdf, column="v")
+    finally:
+        plt.close(fig_crs)
+
+    # 3) P1-04: High-latitude EPSG:3857 scalebar measures true ellipsoidal ground width (~half of naive span_x at 60N)
+    fig_sc, ax_sc = plt.subplots(figsize=(6.0, 5.0))
+    try:
+        # 60N in EPSG:3857: y ~= 8_399_738 m, span_x = 400_000 projected m -> ~200_000 ground m
+        ax_sc.set_xlim(0.0, 400_000.0)
+        ax_sc.set_ylim(8_200_000.0, 8_600_000.0)
+        sc_meta = add_scalebar_and_north(ax_sc, crs_units="metre", crs="EPSG:3857", scale=True, north=False)
+        assert sc_meta["scale_length_m"] is not None and sc_meta["scale_length_m"] <= 100_000
+    finally:
+        plt.close(fig_sc)
+
+    # 4) P1-06: D8 cycle detection + finite NoData exclusion in hydrology_routing
+    spec = importlib.util.spec_from_file_location(
+        "hydro_mod", ROOT / "gis_agent/skills/gis-terrain-and-hydrology/scripts/hydrology_routing.py"
+    )
+    assert spec and spec.loader
+    hydro = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hydro)
+    cyc = np.array([[8, 4]], dtype=np.int32)  # GRASS D8: 8=E -> (0,1), 4=W -> (0,0): 2-cell cycle
+    with pytest.raises(ValueError, match="cyclic"):
+        hydro.grass_flow_accumulation(cyc)
+    dem = np.array([[1.0, -9999.0], [5.0, 5.0]], dtype=np.float64)
+    vol = hydro.connected_inundation_volume(dem, (0, 0), water_level=2.0, cell_area=1.0, nodata=-9999.0)
+    assert vol["connected_volume_m3"] == pytest.approx(1.0)
+
+    # 5) Verify Radar: auto panel discovery when map_panels=() omitted + duplicate legends + chrome_zone + missing_halo + legend_overlaps_text
+    configure_plotting(font_style="sans")
+    fig_v = plt.figure(figsize=(8.0, 6.0))
+    try:
+        ax_v = fig_v.add_axes([0.10, 0.12, 0.80, 0.78])
+        ax_v.set_aspect("equal")
+        ax_v.set_xlim(116.0, 122.0)
+        ax_v.set_ylim(31.0, 35.0)
+        poly = gpd.GeoDataFrame({"name": ["Jiangsu"]}, geometry=[Polygon([(116.5, 31.5), (121.5, 31.5), (121.5, 34.5), (116.5, 34.5)])], crs="EPSG:4326")
+        poly.plot(ax=ax_v, facecolor="#dfecf5", edgecolor="#c84b31", linewidth=1.8, zorder=7)
+        ax_v.text(119.5, 33.0, "Yancheng", fontsize=12, ha="center", va="center", zorder=12)  # no halo + overlapped by legend
+        add_scalebar_and_north(ax_v, crs_units="degree", loc="upper left", north_loc="lower right")
+        ax_v.legend(handles=[Patch(facecolor="#dfecf5", edgecolor="#c84b31", label="Railway boundary")], loc="center", frameon=True)
+        fig_v.legend(handles=[Patch(facecolor="#dfecf5", edgecolor="#c84b31", label="Railway corridor")], loc="lower left", frameon=False)
+        out_v = export_figure(fig_v, tmp_path / "verify_radar", formats=("png",))  # map_panels omitted!
+    finally:
+        plt.close(fig_v)
+
+    assert len(out_v["map_panels"]) == 1  # auto-discovered!
+    vh = out_v["layout_diagnostics"]["hygiene"]
+    assert vh["chrome_zone_warning"] is True
+    assert vh["duplicate_legend_warning"] is True
+    assert vh["missing_halo_warning"] is True and "Yancheng" in vh["unhaloed_labels"]
+    assert vh["legend_overlap_warning"] is True
+
+
+
 
 
 

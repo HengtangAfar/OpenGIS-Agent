@@ -97,7 +97,8 @@ def check_spatial_relation(source: str, reference: str, foreign_key: str, refere
             counts[problem] += 1
             if len(examples) < 5:
                 examples.append({"feature_id": feature.id(), "foreign_key": key, "problem": problem})
-    return {"ok": True, "source": source, "reference": reference, "relation": relation,
+    passed = (counts["missing_key"] == 0 and counts["empty_geometry"] == 0 and counts["violations"] == 0)
+    return {"ok": True, "passed": passed, "source": source, "reference": reference, "relation": relation,
             "crs": left.crs().authid(), "count": left.featureCount(), **counts, "examples": examples}
 
 

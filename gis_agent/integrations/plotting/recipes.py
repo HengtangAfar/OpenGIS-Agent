@@ -514,6 +514,7 @@ def finalize_map_panel(
         chrome_meta = add_scalebar_and_north(
             ax,
             crs_units=crs_units,
+            crs=crs,
             loc=loc,
             scale=scalebar,
             north=north,

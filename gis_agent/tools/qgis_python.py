@@ -121,36 +121,19 @@ def run_python_script(
             p_raw = str(item.get("path") or "")
             if p_raw.lower().endswith("manifest.json") and Path(p_raw).is_file():
                 try:
-                    m = json.loads(Path(p_raw).read_text(encoding="utf-8"))
-                    diag = m.get("layout_diagnostics") or {}
-                    hyg = diag.get("hygiene") or {}
-                    typo = diag.get("typography") or {}
-                    warns = [
-                        *[k for k, v in hyg.items() if k.endswith("_warning") and v],
-                        *[k for k, v in typo.items() if k.endswith("_warning") and v],
-                        *(["excessive_margin_warning"] if diag.get("excessive_margin_warning") else []),
-                    ]
-                    summary_entry: dict[str, Any] = {
-                        "passed": len(warns) == 0,
-                        "warnings": warns,
-                        "fix_hints": (diag.get("fix_hints") or [])[:5],
-                        "files": m.get("files"),
-                    }
-                    if warns:
-                        detail_keys = (
-                            "text_overlaps", "legend_overlaps", "legend_symbol_mismatches", "scientific_offset_axes",
-                            "duplicate_badges", "cluttered_annotations", "chrome_overlaps",
-                            "crowded_components", "clipped_texts", "frame_overflow_texts",
-                            "subtitle_candidates",
-                        )
-                        details = {k: hyg[k] for k in detail_keys if hyg.get(k)}
-                        if typo.get("non_even_font_sizes"):
-                            details["non_even_font_sizes"] = typo["non_even_font_sizes"]
-                        if diag.get("excessive_edges"):
-                            details["excessive_edges"] = diag["excessive_edges"]
-                        if details:
-                            summary_entry["details"] = details
-                    structured["layout_summary"] = summary_entry
+                    from gis_agent.integrations.plotting.runtime import parse_manifest_hygiene
+
+                    parsed = parse_manifest_hygiene(p_raw)
+                    if parsed.get("ok"):
+                        summary_entry: dict[str, Any] = {
+                            "passed": parsed["passed"],
+                            "warnings": parsed["warnings"],
+                            "fix_hints": parsed["fix_hints"],
+                            "files": parsed["files"],
+                        }
+                        if parsed["warnings"] and parsed.get("details"):
+                            summary_entry["details"] = parsed["details"]
+                        structured["layout_summary"] = summary_entry
                 except Exception:
                     pass
 

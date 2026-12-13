@@ -630,7 +630,13 @@ class SpatialService:
                 else:
                     qx, qy = lon, lat
                 is_deg = src_crs is None or src_crs.is_geographic
-                tol_units = (tolerance_m / 111_320.0) if is_deg else tolerance_m
+                unit_factor = 1.0
+                if not is_deg and src_crs is not None:
+                    try:
+                        unit_factor = float(src_crs.axis_info[0].unit_conversion_factor or 1.0)
+                    except Exception:
+                        unit_factor = 1.0
+                tol_units = (tolerance_m / 111_320.0) if is_deg else (tolerance_m / max(unit_factor, 1e-9))
                 q_bbox = (qx - tol_units, qy - tol_units, qx + tol_units, qy + tol_units)
                 gdf = pyogrio.read_dataframe(str(file_path), layer=layer_name, bbox=q_bbox, max_features=50, fid_as_index=True)
                 hits: list[dict[str, Any]] = []
@@ -644,7 +650,7 @@ class SpatialService:
                             props = {c: row[c] for c in gdf.columns if c not in {gdf.geometry.name, "_dist"}}
                             hits.append({
                                 "fid": int(fid),
-                                "distance": round(dist * 111_320.0 if is_deg else dist, 2),
+                                "distance": round(dist * 111_320.0 if is_deg else dist * unit_factor, 2),
                                 "properties": _json_safe_row(props),
                             })
                         if len(hits) >= 5:
@@ -662,11 +668,19 @@ class SpatialService:
                         results.append({"path": uri, "type": "raster", "inside": False, "bands": []})
                         continue
                     sample = next(ds.sample([(qx, qy)]))
+                    mask_val = 255
+                    try:
+                        row_i, col_i = ds.index(qx, qy)
+                        if 0 <= row_i < ds.height and 0 <= col_i < ds.width:
+                            from rasterio.windows import Window
+                            mask_val = int(ds.read_masks(1, window=Window(col_i, row_i, 1, 1))[0, 0])
+                    except Exception:
+                        mask_val = 255
                     band_hits: list[dict[str, Any]] = []
                     for idx in range(1, ds.count + 1):
                         raw_v = float(sample[idx - 1])
                         nodata = ds.nodatavals[idx - 1]
-                        is_nd = (not math.isfinite(raw_v)) or (nodata is not None and math.isclose(raw_v, float(nodata), rel_tol=1e-7, abs_tol=1e-12))
+                        is_nd = (mask_val == 0) or (not math.isfinite(raw_v)) or (nodata is not None and math.isclose(raw_v, float(nodata), rel_tol=1e-7, abs_tol=1e-12))
                         scale = float(ds.scales[idx - 1]) if ds.scales else 1.0
                         offset = float(ds.offsets[idx - 1]) if ds.offsets else 0.0
                         phys = None if is_nd else (raw_v * scale + offset)
