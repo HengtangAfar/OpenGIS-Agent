@@ -150,57 +150,57 @@ export function ContentsPane() {
   return (
     <aside className="studio-left" aria-label="内容图层目录">
       <div className="pane-header">
-        <span className="flex items-center gap-1.5">
-          <Layers size={13} className="text-[#0f766e]" />
-          内容
+        <span className="flex items-center gap-2">
+          <span>图层内容</span>
+          <span className="text-[#86847c] font-normal tabular">{layers.length}</span>
         </span>
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-1">
           <button
             onClick={resetLayerOrder}
             title="按制图层级排序 (点 > 线 > 面 > 栅格)"
-            className={`p-1 rounded hover:bg-[#dfe6e2] ${orderPinned ? "text-amber-700" : "text-[#4b5b63]"}`}
+            className={`p-1.5 rounded hover:bg-[#ecebe7] ${orderPinned ? "text-[#b52a24]" : "text-[#575650]"}`}
           >
-            <ArrowUpDown size={12} />
+            <ArrowUpDown size={13} />
           </button>
           <button
             onClick={() => void openData()}
             title="添加数据"
-            className="p-1 rounded hover:bg-[#dfe6e2] text-[#4b5b63]"
+            className="p-1.5 rounded hover:bg-[#ecebe7] text-[#575650]"
           >
-            <FolderPlus size={12} />
+            <FolderPlus size={13} />
           </button>
           <button
             onClick={() => setLeftPaneOpen(false)}
             title="折叠内容栏"
-            className="p-1 rounded hover:bg-[#dfe6e2] text-[#849299] hover:text-[#172126]"
+            className="p-1.5 rounded hover:bg-[#ecebe7] text-[#86847c] hover:text-[#181817]"
           >
-            <X size={12} />
+            <X size={13} />
           </button>
         </div>
       </div>
 
       {/* Compact search */}
-      <div className="p-1.5 border-b border-[#e7ece9]">
+      <div className="px-3.5 py-3 border-b border-[#ecebe6]">
         <div className="relative">
-          <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[#849299]" />
+          <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#86847c]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="过滤图层..."
-            className="w-full h-6 pl-6 pr-2 text-[11px] rounded bg-white border border-[#d8e0dc] focus:outline-none focus:border-[#0f766e]"
+            placeholder="筛选图层…"
+            className="w-full h-8 pl-8 pr-2.5 text-xs rounded bg-white border border-[#dfded8] text-[#181817] placeholder:text-[#86847c] focus:outline-none focus:border-[#181817]"
           />
         </div>
       </div>
 
       {/* Layer Tree */}
-      <div className="flex-1 overflow-y-auto px-1.5 py-1.5 space-y-2">
+      <div className="flex-1 overflow-y-auto py-2 space-y-3">
         {layers.length === 0 && (
-          <div className="h-full flex flex-col items-center justify-center text-center gap-2 py-10 text-[#849299] text-xs">
+          <div className="h-full flex flex-col items-center justify-center text-center gap-3 py-12 text-[#86847c] text-xs">
             <Layers size={22} strokeWidth={1.3} />
             <span>暂无图层</span>
             <button
               onClick={() => void openData()}
-              className="px-2.5 py-1 rounded text-[11px] bg-[#eaf5f3] text-[#0f766e] border border-[#99d5cd] hover:bg-[#d7eeea]"
+              className="px-3 py-1.5 rounded text-xs bg-white text-[#181817] border border-[#dfded8] hover:bg-[#ecebe7]"
             >
               + 加载数据
             </button>
@@ -215,11 +215,13 @@ export function ContentsPane() {
             <div key={role} className="space-y-0.5">
               <button
                 onClick={() => setGroupOpen((prev) => ({ ...prev, [role]: !prev[role] }))}
-                className="w-full flex items-center gap-1 px-1 py-1 text-[11px] font-semibold text-[#4b5b63] hover:text-[#172126]"
+                className="w-full flex items-center justify-between px-4 py-1.5 text-[11.5px] text-[#86847c] hover:text-[#181817]"
               >
-                <ChevronDown size={12} className={`transition-transform ${isOpen ? "" : "-rotate-90"}`} />
-                <span>{title}</span>
-                <span className="text-[#849299] font-normal">({groupLayers.length})</span>
+                <span className="flex items-center gap-1.5">
+                  <ChevronDown size={12} className={`transition-transform ${isOpen ? "" : "-rotate-90"}`} />
+                  <span>{title}</span>
+                </span>
+                <span className="tabular">{groupLayers.length}</span>
               </button>
 
               {isOpen &&
@@ -233,14 +235,14 @@ export function ContentsPane() {
                     <div
                       key={lyr.id}
                       onClick={() => setActiveLayerId(lyr.id)}
-                      className={`group py-1.5 px-1.5 rounded-[3px] cursor-pointer transition-colors border-l-2 ${
+                      className={`group py-2.5 px-4 cursor-pointer transition-colors border-l-2 ${
                         isActive
-                          ? "bg-[#eaf5f3] border-[#0f766e]"
-                          : "border-transparent hover:bg-[#eef2f0]"
+                          ? "bg-[#e6e5df] border-[#b52a24]"
+                          : "border-transparent hover:bg-[#f4f4f1]"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-2 min-w-0">
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -250,14 +252,14 @@ export function ContentsPane() {
                             className="shrink-0"
                           >
                             {lyr.visible ? (
-                              <Eye size={13} className="text-[#0f766e]" />
+                              <Eye size={13} className="text-[#181817]" />
                             ) : (
-                              <EyeOff size={13} className="text-[#849299]" />
+                              <EyeOff size={13} className="text-[#86847c]" />
                             )}
                           </button>
                           <span
-                            className={`text-xs truncate ${
-                              isActive ? "font-semibold text-[#115e59]" : "text-[#172126]"
+                            className={`text-[12.5px] truncate ${
+                              isActive ? "font-medium text-[#181817]" : "text-[#181817]"
                             }`}
                             title={lyr.path}
                           >

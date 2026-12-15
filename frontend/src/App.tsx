@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Code2, Image as ImageIcon, Loader2, Map as MapIcon, MessagesSquare, X } from "lucide-react";
+import { Loader2, MessagesSquare, X } from "lucide-react";
 import { CodeEvidencePanel } from "./components/CodeEvidencePanel";
 import { ContentsPane } from "./components/ContentsPane";
 import { FigureWorkbench } from "./components/FigureWorkbench";
@@ -15,8 +15,6 @@ export default function App() {
     ready,
     initError,
     activeTab,
-    setActiveTab,
-    figures,
     leftPaneOpen,
     rightPaneOpen,
     toast,
@@ -25,13 +23,13 @@ export default function App() {
   } = useStudioStore();
 
   const [figurePath, setFigurePath] = useState<string | undefined>();
-  const [leftWidth, setLeftWidth] = useState(246);
-  const [rightWidth, setRightWidth] = useState(356);
+  const [leftWidth, setLeftWidth] = useState(252);
+  const [rightWidth, setRightWidth] = useState(372);
   const [mobileChat, setMobileChat] = useState(false);
   const [folderOpen, setFolderOpen] = useState(false);
 
-  const clampLeft = (w: number) => setLeftWidth(Math.max(185, Math.min(360, w)));
-  const clampRight = (w: number) => setRightWidth(Math.max(280, Math.min(520, w)));
+  const clampLeft = (w: number) => setLeftWidth(Math.max(200, Math.min(380, w)));
+  const clampRight = (w: number) => setRightWidth(Math.max(300, Math.min(540, w)));
 
   useEffect(() => {
     void bootstrap();
@@ -45,19 +43,22 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#f8faf9] text-[#172126] gap-3">
+      <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#fbfbfa] text-[#181817] gap-3">
         {initError ? (
-          <div className="max-w-md text-center space-y-2 p-6 bg-white rounded-md border border-[#d8e0dc] shadow-sm">
-            <div className="text-rose-600 font-semibold">无法启动 OpenGIS Studio</div>
-            <div className="text-xs text-[#4b5b63]">{initError}</div>
-            <button onClick={() => void bootstrap()} className="mt-2 px-4 py-1.5 rounded bg-[#0f766e] text-white text-xs font-medium cursor-pointer">
+          <div className="max-w-md text-center space-y-3 p-6 bg-white rounded border border-[#dfded8]">
+            <div className="text-[#b52a24] font-medium">无法启动 OpenGIS Studio</div>
+            <div className="text-xs text-[#575650]">{initError}</div>
+            <button
+              onClick={() => void bootstrap()}
+              className="mt-2 px-4 py-1.5 rounded bg-[#b52a24] text-white text-xs font-medium cursor-pointer"
+            >
               重试连接
             </button>
           </div>
         ) : (
           <>
-            <Loader2 className="w-7 h-7 animate-spin text-[#0f766e]" />
-            <span className="text-xs text-[#4b5b63]">正在连接本地空间引擎…</span>
+            <Loader2 className="w-6 h-6 animate-spin text-[#575650]" />
+            <span className="text-xs text-[#575650]">正在连接本地空间引擎…</span>
           </>
         )}
       </div>
@@ -100,40 +101,14 @@ export default function App() {
           }}
         />
 
-        <section className="studio-center">
-          <div className="center-tabs">
-            {(
-              [
-                { tab: "map", label: "地图视图", Icon: MapIcon },
-                { tab: "figures", label: "成图版面", Icon: ImageIcon },
-                { tab: "code", label: "代码证据", Icon: Code2 },
-              ] as const
-            ).map(({ tab, label, Icon }) => (
-              <button
-                key={tab}
-                className="center-tab"
-                aria-pressed={activeTab === tab}
-                onClick={() => {
-                  setActiveTab(tab);
-                  setMobileChat(false);
-                }}
-              >
-                <Icon size={12} />
-                <span>{label}</span>
-                {tab === "figures" && figures.length > 0 && (
-                  <span className="text-[10px] px-1 rounded bg-[#eaf5f3] text-[#0f766e]">{figures.length}</span>
-                )}
-              </button>
-            ))}
-
-            <button
-              className="md:hidden ml-auto px-2 text-[11px] text-[#0f766e] flex items-center gap-1"
-              onClick={() => setMobileChat((v) => !v)}
-            >
-              <MessagesSquare size={12} />
-              <span>{mobileChat ? "返回视口" : "对话"}</span>
-            </button>
-          </div>
+        <section className="studio-center relative">
+          <button
+            className="md:hidden absolute top-2 right-2 z-30 px-2.5 py-1 bg-white border border-[#dfded8] rounded text-xs text-[#181817] flex items-center gap-1"
+            onClick={() => setMobileChat((v) => !v)}
+          >
+            <MessagesSquare size={12} />
+            <span>{mobileChat ? "返回视口" : "对话"}</span>
+          </button>
 
           <div className="flex-1 min-h-0 relative">
             <div className={activeTab === "map" ? "h-full" : "hidden"}>
@@ -176,9 +151,9 @@ export default function App() {
       <SettingsModal />
 
       {toast && (
-        <div className="fixed bottom-9 left-1/2 -translate-x-1/2 z-50 bg-[#172126] text-white text-xs px-4 py-1.5 rounded-full shadow-lg flex items-center gap-2">
+        <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 bg-[#181817] text-[#fbfbfa] text-xs px-4 py-2 rounded border border-[#575650]/40 flex items-center gap-2.5">
           <span>{toast}</span>
-          <button onClick={() => setToast(null)} className="text-slate-400 hover:text-white cursor-pointer">
+          <button onClick={() => setToast(null)} className="text-[#86847c] hover:text-white cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>

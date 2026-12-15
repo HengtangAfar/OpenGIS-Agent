@@ -85,33 +85,33 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
   };
 
   return (
-    <section className="flex flex-col flex-1 bg-white min-w-0 min-h-0">
+    <section className="flex flex-col flex-1 bg-[#fbfbfa] min-w-0 min-h-0">
       {plan.steps.length > 0 && (
-        <div className="border-b border-[#e7ece9] bg-[#f8faf9] shrink-0">
+        <div className="border-b border-[#ecebe6] bg-[#f4f4f1] shrink-0">
           <button
             onClick={() => setPlanOpen((v) => !v)}
-            className="w-full px-3 py-1.5 flex items-center justify-between text-xs font-medium text-[#172126] hover:bg-[#eef2f0] cursor-pointer"
+            className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-[#181817] hover:bg-[#ecebe7] cursor-pointer"
           >
-            <div className="flex items-center gap-1.5 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               {planOpen ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
               <span className="truncate">{plan.goal || "执行计划"}</span>
             </div>
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-[#eaf5f3] text-[#0f766e] shrink-0">
+            <span className="text-xs text-[#575650] tabular shrink-0">
               {completedSteps}/{plan.steps.length}
             </span>
           </button>
           {planOpen && (
-            <div className="px-3 pb-2.5 space-y-1 max-h-36 overflow-y-auto">
+            <div className="px-4 pb-3 space-y-1.5 max-h-36 overflow-y-auto">
               {plan.steps.map((step, i) => (
-                <div key={i} className="flex items-start gap-2 text-xs text-slate-700">
+                <div key={i} className="flex items-start gap-2 text-xs text-[#575650]">
                   {step.status === "completed" ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 mt-0.5 shrink-0" />
+                    <CheckCircle2 className="w-3.5 h-3.5 text-[#181817] mt-0.5 shrink-0" />
                   ) : step.status === "in_progress" ? (
-                    <Loader2 className="w-3.5 h-3.5 text-sky-500 animate-spin mt-0.5 shrink-0" />
+                    <Loader2 className="w-3.5 h-3.5 text-[#b52a24] animate-spin mt-0.5 shrink-0" />
                   ) : (
-                    <Circle className="w-3.5 h-3.5 text-slate-300 mt-0.5 shrink-0" />
+                    <Circle className="w-3.5 h-3.5 text-[#dfded8] mt-0.5 shrink-0" />
                   )}
-                  <span className={step.status === "completed" ? "line-through text-slate-400" : ""}>{step.content}</span>
+                  <span className={step.status === "completed" ? "line-through text-[#86847c]" : ""}>{step.content}</span>
                 </div>
               ))}
             </div>
@@ -119,14 +119,12 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
         </div>
       )}
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 text-sm">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto p-5 space-y-5 text-[13px]">
         {messages.map((msg, idx) => {
           if (msg.role === "user" && msg.origin !== "program") {
             return (
-              <div key={idx} className="flex justify-end">
-                <div className="bg-[#0f766e] text-white rounded-lg rounded-tr-xs px-3 py-2 max-w-[90%] text-xs whitespace-pre-wrap leading-relaxed">
-                  {msg.content}
-                </div>
+              <div key={idx} className="px-3.5 py-3 bg-[#f4f4f1] border-l-2 border-[#181817] text-[#181817] text-[13px] whitespace-pre-wrap leading-relaxed">
+                {msg.content}
               </div>
             );
           }
@@ -135,7 +133,7 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
             const calls: any[] = msg.tool_calls || [];
             if (calls.length > 0) {
               return (
-                <div key={idx} className="space-y-1">
+                <div key={idx} className="space-y-2 pl-3.5 border-l border-[#dfded8]">
                   {calls.map((tc, slot) => {
                     const execution = executions.find((row) => row.sources?.assistant_index === idx && row.sources.call_slot === slot);
                     const fnName = tc.function?.name || "tool";
@@ -150,10 +148,10 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
                     }
                     const outputs: any[] = Array.isArray(parsed?.outputs) ? parsed.outputs : [];
                     return (
-                      <div key={tc.id} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
+                      <div key={tc.id} className="text-xs space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-slate-700 font-medium">{fnName}</span>
-                          <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-[#181817]">{fnName}</span>
+                          <div className="flex items-center gap-2.5 text-[#575650]">
                             {fnName === "run_python_script" && execution && (
                               <button
                                 onClick={() => {
@@ -161,20 +159,20 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
                                   setActiveTab("code");
                                   onOpenResult();
                                 }}
-                                className="text-[11px] text-sky-600 hover:underline flex items-center gap-0.5 cursor-pointer"
+                                className="text-xs text-[#575650] hover:text-[#181817] flex items-center gap-1 cursor-pointer"
                               >
-                                <FileCode2 className="w-3 h-3" /> {parsed?.ok === false ? "查看日志" : "查看代码"}
+                                <FileCode2 className="w-3 h-3" /> {parsed?.ok === false ? "日志" : "代码"}
                               </button>
                             )}
                             {parsed && (
-                              <span className={parsed.ok === false ? "text-rose-600" : "text-emerald-600"}>
-                                {parsed.ok === false ? "异常" : "✓"}
+                              <span className={parsed.ok === false ? "text-[#b52a24]" : "text-[#575650]"}>
+                                {parsed.ok === false ? "异常" : "完成"}
                               </span>
                             )}
                           </div>
                         </div>
                         {outputs.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
+                          <div className="flex flex-wrap gap-1.5">
                             {outputs.slice(0, 6).map((out, oIdx) => {
                               const p = out?.path;
                               if (!p) return null;
@@ -192,7 +190,7 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
                                       onOpenResult();
                                     }
                                   }}
-                                  className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:border-sky-400 hover:text-sky-700 truncate max-w-[200px] cursor-pointer"
+                                  className="text-xs px-2 py-0.5 rounded bg-white border border-[#dfded8] text-[#575650] hover:border-[#181817] hover:text-[#181817] truncate max-w-[210px] cursor-pointer"
                                   title={p}
                                 >
                                   {name}
@@ -210,7 +208,7 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
 
             if (msg.content) {
               return (
-                <div key={idx} className="bg-slate-100 text-slate-800 rounded-2xl rounded-tl-sm px-3.5 py-2.5 text-sm whitespace-pre-wrap leading-relaxed">
+                <div key={idx} className="text-[#181817] text-[13px] whitespace-pre-wrap leading-relaxed">
                   {msg.content}
                 </div>
               );
@@ -344,33 +342,17 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
         )}
 
       {messages.length === 0 && !busy && !waiting && (
-        <div className="px-4 py-5 text-center space-y-2 text-[#849299] text-xs">
-          <div className="text-sm font-semibold text-[#172126]">AI 空间分析与制图</div>
+        <div className="px-5 py-6 text-center space-y-3 text-[#86847c] text-xs">
+          <div className="text-[13px] font-medium text-[#181817]">空间分析与制图工作台</div>
           <button
             onClick={() => setInput("列出工作目录中的空间数据")}
-            className="px-3 py-1.5 rounded border border-[#d8e0dc] bg-[#f8faf9] hover:border-[#99d5cd] text-[#0f766e] text-xs"
+            className="px-3.5 py-1.5 rounded border border-[#dfded8] bg-white hover:bg-[#f4f4f1] text-[#181817] text-xs"
           >
             列出工作区空间数据 ↗
           </button>
         </div>
       )}
-      <div className="px-2.5 py-1 flex items-center justify-between text-[11px] text-[#4b5b63] border-t border-[#e7ece9] bg-[#f8faf9]">
-        <span>执行策略</span>
-        <select
-          aria-label="执行方式"
-          value={executionPolicy}
-          onChange={(e) => {
-            const policy = e.target.value;
-            if (policy === "auto" || policy === "plan_first" || policy === "step_review") setExecutionPolicy(policy);
-          }}
-          className="h-6 px-2 rounded border border-[#d8e0dc] bg-white text-[11px] text-[#0f766e] font-medium"
-        >
-          <option value="auto">自动推进</option>
-          <option value="plan_first">先审计划</option>
-          <option value="step_review">出图精修</option>
-        </select>
-      </div>
-      <form onSubmit={handleSend} className="p-2.5 border-t border-[#d8e0dc] bg-white flex items-end gap-2 shrink-0">
+      <div className="px-4 py-3 border-t border-[#dfded8] bg-[#fbfbfa] space-y-2.5 shrink-0">
         <textarea
           rows={2}
           value={input}
@@ -381,30 +363,56 @@ export function ChatPanel({ onOpenResult }: { onOpenResult: (figurePath?: string
               void handleSend();
             }
           }}
-          placeholder={waiting ? "输入补充指令..." : "描述空间分析或制图任务…"}
+          placeholder={waiting ? "输入补充指令…" : "描述空间分析或制图要求…"}
           aria-label="任务描述"
-          className="min-w-0 flex-1 resize-none border border-[#d8e0dc] rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#0f766e]"
+          className="w-full resize-none border border-[#dfded8] rounded bg-white px-3 py-2.5 text-[13px] text-[#181817] placeholder:text-[#86847c] focus:outline-none focus:border-[#181817]"
         />
-        {busy ? (
-          <button
-            type="button"
-            onClick={() => void stopRun()}
-            className="h-8 px-3 rounded bg-rose-600 hover:bg-rose-500 text-white text-xs font-medium flex items-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Square className="w-3.5 h-3.5 fill-current" />
-            停止
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!input.trim()}
-            className="h-8 px-3 rounded bg-[#0f766e] hover:bg-[#115e59] disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1 shrink-0 cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            发送
-          </button>
-        )}
-      </form>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-3 text-xs">
+            {(
+              [
+                { id: "auto", label: "自动" },
+                { id: "plan_first", label: "先审计划" },
+                { id: "step_review", label: "精修" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setExecutionPolicy(opt.id)}
+                className={`cursor-pointer ${
+                  executionPolicy === opt.id
+                    ? "text-[#181817] font-medium underline underline-offset-4"
+                    : "text-[#86847c] hover:text-[#181817]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {busy ? (
+            <button
+              type="button"
+              onClick={() => void stopRun()}
+              className="h-7 px-3.5 rounded bg-[#181817] hover:opacity-90 text-white text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" />
+              停止
+            </button>
+          ) : (
+            <button
+              type="submit"
+              onClick={() => void handleSend()}
+              disabled={!input.trim()}
+              className="h-7 px-3.5 rounded bg-[#b52a24] hover:opacity-90 disabled:opacity-40 text-white text-xs font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
+            >
+              <Send className="w-3 h-3" />
+              发送
+            </button>
+          )}
+        </div>
+      </div>
     </section>
   );
 }

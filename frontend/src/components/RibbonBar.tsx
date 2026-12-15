@@ -1,18 +1,12 @@
 import {
   BoxSelect,
-  Code2,
   Crosshair,
   FolderPlus,
   Focus,
   Hand,
   Hexagon,
-  Image as ImageIcon,
   Layers,
-  LayoutPanelLeft,
-  Map as MapIcon,
-  MessagesSquare,
   MousePointerClick,
-  Palette,
   Table2,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -37,16 +31,12 @@ export function RibbonBar() {
     mapTool,
     basemap,
     leftPaneOpen,
-    rightPaneOpen,
-    rightPaneTab,
     pickerOpen,
     attachAndAddLayer,
     setActiveTab,
     setMapTool,
     setBasemap,
     setLeftPaneOpen,
-    setRightPaneOpen,
-    setRightPaneTab,
     setPickerOpen,
     setAttrLayerPath,
     focusResultLayers,
@@ -71,171 +61,94 @@ export function RibbonBar() {
   };
 
   return (
-    <div className="studio-ribbon" role="toolbar" aria-label="地图与工作区工具带">
-      {/* Group 1: 数据与内容 */}
-      <div className="ribbon-group">
-        <div className="ribbon-row">
-          <button className="ribbon-btn" onClick={() => void openData()} title="从工作目录或本机加载空间数据">
-            <FolderPlus size={16} />
-            <span>加载数据</span>
-          </button>
-          <button
-            className="ribbon-btn"
-            aria-pressed={leftPaneOpen}
-            onClick={() => setLeftPaneOpen(!leftPaneOpen)}
-            title="显示或隐藏左侧内容图层栏"
-          >
-            <Layers size={16} />
-            <span>内容栏</span>
-          </button>
-          <button
-            className="ribbon-btn"
-            disabled={!activeLayer || activeLayer.kind !== "vector"}
-            onClick={() => {
-              if (activeLayer?.kind === "vector") {
-                setActiveTab("map");
-                setAttrLayerPath(activeLayer.path);
-              }
-            }}
-            title="查看当前选中矢量图层的属性表"
-          >
-            <Table2 size={16} />
-            <span>属性表</span>
-          </button>
-        </div>
-        <div className="ribbon-label">数据与内容</div>
-      </div>
+    <div className="studio-toolstrip" role="toolbar" aria-label="地图与工作区工具带">
+      <div className="strip-group">
+        <button className="strip-btn" onClick={() => void openData()} title="从工作目录或本机加载空间数据">
+          <FolderPlus size={14} />
+          <span>加载数据</span>
+        </button>
+        <button
+          className="strip-btn"
+          aria-pressed={leftPaneOpen}
+          onClick={() => setLeftPaneOpen(!leftPaneOpen)}
+          title="显示或隐藏左侧图层内容栏"
+        >
+          <Layers size={14} />
+          <span>内容栏</span>
+        </button>
+        <button
+          className="strip-btn"
+          disabled={!activeLayer || activeLayer.kind !== "vector"}
+          onClick={() => {
+            if (activeLayer?.kind === "vector") {
+              setActiveTab("map");
+              setAttrLayerPath(activeLayer.path);
+            }
+          }}
+          title="查看当前选中矢量图层的属性表"
+        >
+          <Table2 size={14} />
+          <span>属性表</span>
+        </button>
 
-      {/* Group 2: 主视口切换（控制中间区） */}
-      <div className="ribbon-group">
-        <div className="ribbon-row">
-          <button
-            className="ribbon-btn"
-            aria-pressed={activeTab === "map"}
-            onClick={() => setActiveTab("map")}
-          >
-            <MapIcon size={16} />
-            <span>地图视图</span>
-          </button>
-          <button
-            className="ribbon-btn"
-            aria-pressed={activeTab === "figures"}
-            onClick={() => setActiveTab("figures")}
-          >
-            <ImageIcon size={16} />
-            <span>成图版面</span>
-            {figures.length > 0 && <span className="ribbon-badge">{figures.length}</span>}
-          </button>
-          <button
-            className="ribbon-btn"
-            aria-pressed={activeTab === "code"}
-            onClick={() => setActiveTab("code")}
-          >
-            <Code2 size={16} />
-            <span>代码证据</span>
-          </button>
-        </div>
-        <div className="ribbon-label">主视口</div>
-      </div>
+        <span className="swiss-sep-v mx-1.5" aria-hidden="true" />
 
-      {/* Group 3: 导航与交互 */}
-      <div className="ribbon-group">
-        <div className="ribbon-row">
-          {MAP_TOOLS.map(({ id, icon: Icon, label }) => (
-            <button
-              key={id}
-              className="ribbon-btn"
-              aria-pressed={activeTab === "map" && mapTool === id}
-              onClick={() => {
-                setActiveTab("map");
-                setMapTool(id);
-              }}
-              title={label}
-            >
-              <Icon size={16} />
-              <span>{label}</span>
-            </button>
-          ))}
+        {MAP_TOOLS.map(({ id, icon: Icon, label }) => (
           <button
-            className="ribbon-btn"
-            disabled={layers.length === 0}
+            key={id}
+            className="strip-btn"
+            aria-pressed={activeTab === "map" && mapTool === id}
             onClick={() => {
               setActiveTab("map");
-              focusResultLayers();
+              setMapTool(id);
             }}
-            title="缩放到成果或全部图层范围"
+            title={label}
           >
-            <Focus size={16} />
-            <span>全图</span>
+            <Icon size={14} />
+            <span>{label}</span>
           </button>
-        </div>
-        <div className="ribbon-label">地图交互</div>
+        ))}
+
+        <button
+          className="strip-btn"
+          disabled={layers.length === 0}
+          onClick={() => {
+            setActiveTab("map");
+            focusResultLayers();
+          }}
+          title="缩放到成果或全部图层范围"
+        >
+          <Focus size={14} />
+          <span>全图</span>
+        </button>
+
+        <span className="swiss-sep-v mx-1.5" aria-hidden="true" />
+
+        <select
+          aria-label="底图"
+          value={basemap}
+          onChange={(e) => setBasemap(e.target.value as BasemapKind)}
+          className="strip-select"
+        >
+          <option value="offline">底图 · 浅灰</option>
+          <option value="positron">底图 · Carto 浅色</option>
+          <option value="dark">底图 · Carto 深色</option>
+          <option value="osm">底图 · OSM</option>
+        </select>
       </div>
 
-      {/* Group 4: 底图与右侧停靠面板 */}
-      <div className="ribbon-group">
-        <div className="ribbon-row gap-1.5">
-          <div className="flex flex-col justify-center gap-1 px-1">
-            <select
-              aria-label="底图"
-              value={basemap}
-              onChange={(e) => setBasemap(e.target.value as BasemapKind)}
-              className="h-6 px-1.5 text-[11px] rounded border border-[#d8e0dc] bg-white text-[#172126]"
-            >
-              <option value="offline">浅灰底图</option>
-              <option value="positron">Carto 浅色</option>
-              <option value="dark">Carto 深色</option>
-              <option value="osm">OpenStreetMap</option>
-            </select>
-          </div>
-          <button
-            className="ribbon-btn"
-            aria-pressed={rightPaneOpen && rightPaneTab === "symbology"}
-            onClick={() => {
-              if (rightPaneOpen && rightPaneTab === "symbology") {
-                setRightPaneOpen(false);
-              } else {
-                setRightPaneTab("symbology");
-              }
-            }}
-            title="在右侧打开/切换符号系统"
-          >
-            <Palette size={16} />
-            <span>符号系统</span>
-          </button>
-          <button
-            className="ribbon-btn"
-            aria-pressed={rightPaneOpen && rightPaneTab === "layout"}
-            onClick={() => {
-              if (rightPaneOpen && rightPaneTab === "layout") {
-                setRightPaneOpen(false);
-              } else {
-                setRightPaneTab("layout");
-              }
-            }}
-            title="在右侧打开/切换辅助出图规格卡"
-          >
-            <LayoutPanelLeft size={16} />
-            <span>辅助出图</span>
-          </button>
-          <button
-            className="ribbon-btn"
-            aria-pressed={rightPaneOpen && rightPaneTab === "chat"}
-            onClick={() => {
-              if (rightPaneOpen && rightPaneTab === "chat") {
-                setRightPaneOpen(false);
-              } else {
-                setRightPaneTab("chat");
-              }
-            }}
-            title="在右侧打开/隐藏 AI 对话面板"
-          >
-            <MessagesSquare size={16} />
-            <span>AI 助手</span>
-          </button>
-        </div>
-        <div className="ribbon-label">底图与面板</div>
-      </div>
+      <nav className="strip-tabs" aria-label="主视口切换">
+        <button className="stage-tab" aria-pressed={activeTab === "map"} onClick={() => setActiveTab("map")}>
+          地图视图
+        </button>
+        <button className="stage-tab" aria-pressed={activeTab === "figures"} onClick={() => setActiveTab("figures")}>
+          <span>成图版面</span>
+          {figures.length > 0 && <span className="text-[#86847c] tabular">{figures.length}</span>}
+        </button>
+        <button className="stage-tab" aria-pressed={activeTab === "code"} onClick={() => setActiveTab("code")}>
+          代码证据
+        </button>
+      </nav>
     </div>
   );
 }

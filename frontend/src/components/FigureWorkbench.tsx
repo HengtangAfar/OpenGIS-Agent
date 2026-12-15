@@ -105,16 +105,18 @@ export function FigureWorkbench({ selectedPath, onSelect }: { selectedPath?: str
   ];
 
   return (
-    <div className="h-full flex flex-col bg-slate-100">
-      {/* Toolbar */}
-      <div className="figure-tools bg-white border-b border-slate-200 px-3 flex items-center justify-between gap-2 shrink-0 text-xs">
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+    <div className="h-full flex flex-col bg-[#f4f4f1]">
+      {/* Swiss Figure Toolbar */}
+      <div className="h-[42px] bg-[#fbfbfa] border-b border-[#ecebe6] px-5 flex items-center justify-between gap-4 shrink-0 text-xs">
+        <div className="flex items-center gap-4 overflow-x-auto">
           {figures.map((fig) => (
             <button
               key={fig.id}
               onClick={() => onSelect(fig.png_path || fig.svg_path || "")}
-              className={`px-2.5 py-1 rounded font-medium shrink-0 cursor-pointer ${
-                fig === current ? "bg-sky-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              className={`py-1 shrink-0 cursor-pointer transition-colors ${
+                fig === current
+                  ? "text-[#181817] font-medium border-b-2 border-[#b52a24]"
+                  : "text-[#86847c] hover:text-[#181817]"
               }`}
             >
               v{fig.version} · {fig.name}
@@ -122,48 +124,77 @@ export function FigureWorkbench({ selectedPath, onSelect }: { selectedPath?: str
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center gap-3 shrink-0">
           <button
             onClick={() => { setMode("single"); setAnnotating((v) => !v); }}
-            className={`px-2.5 py-1 rounded flex items-center gap-1 border cursor-pointer ${
-              annotating ? "bg-rose-600 text-white border-rose-600" : "bg-white border-slate-300 text-slate-700 hover:bg-slate-50"
+            className={`px-2.5 py-1 rounded flex items-center gap-1.5 cursor-pointer transition-colors ${
+              annotating
+                ? "bg-[#b52a24] text-white"
+                : "text-[#181817] hover:bg-[#ecebe7]"
             }`}
           >
             <Highlighter className="w-3.5 h-3.5" />
-            {annotating ? "拖拽画框中..." : "红框批注"}
+            {annotating ? "拖拽画框中…" : "圈注修改"}
           </button>
 
           {figures.length > 1 && (
-            <select aria-label="版本对比" value={mode} onChange={(event) => {
-              const value = event.target.value;
-              if (value === "single" || value === "side" || value === "swipe") {
-                setMode(value);
-                setAnnotating(false);
-                setPendingBox(null);
-              }
-            }}>
-              <option value="single">对比版本</option><option value="side">并排对比</option><option value="swipe">卷帘对比</option>
+            <select
+              aria-label="版本对比"
+              value={mode}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "single" || value === "side" || value === "swipe") {
+                  setMode(value);
+                  setAnnotating(false);
+                  setPendingBox(null);
+                }
+              }}
+              className="h-7 px-2 rounded border border-[#dfded8] bg-white text-[#575650] text-xs"
+            >
+              <option value="single">单图</option>
+              <option value="side">并排对比</option>
+              <option value="swipe">卷帘对比</option>
             </select>
           )}
 
-          {mode !== "single" && prevFig && <select aria-label="对照版本" value={prevFig.directory + "/" + prevFig.name}
-            onChange={(event) => setComparisonPath(event.target.value)}>
-            {alternatives.map((fig) => <option key={fig.directory + "/" + fig.name} value={fig.directory + "/" + fig.name}>对照 v{fig.version}</option>)}
-          </select>}
-          <button aria-expanded={inspectOpen} onClick={() => setInspectOpen(!inspectOpen)}>图件详情</button>
-          <button aria-label="缩小成图" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} className="p-1.5 rounded border border-slate-300 cursor-pointer">
-            <ZoomOut className="w-3.5 h-3.5" />
+          {mode !== "single" && prevFig && (
+            <select
+              aria-label="对照版本"
+              value={prevFig.directory + "/" + prevFig.name}
+              onChange={(event) => setComparisonPath(event.target.value)}
+              className="h-7 px-2 rounded border border-[#dfded8] bg-white text-[#575650] text-xs"
+            >
+              {alternatives.map((fig) => (
+                <option key={fig.directory + "/" + fig.name} value={fig.directory + "/" + fig.name}>
+                  对照 v{fig.version}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            aria-expanded={inspectOpen}
+            onClick={() => setInspectOpen(!inspectOpen)}
+            className={`px-2 py-1 rounded cursor-pointer ${inspectOpen ? "bg-[#e6e5df] text-[#181817] font-medium" : "text-[#575650] hover:bg-[#ecebe7]"}`}
+          >
+            图件详情
           </button>
-          <span className="text-[11px] w-10 text-center">{Math.round(zoom * 100)}%</span>
-          <button aria-label="放大成图" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} className="p-1.5 rounded border border-slate-300 cursor-pointer">
-            <ZoomIn className="w-3.5 h-3.5" />
-          </button>
+
+          <div className="flex items-center gap-1 text-[#575650]">
+            <button aria-label="缩小成图" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} className="p-1 rounded hover:bg-[#ecebe7] cursor-pointer">
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="text-xs w-10 text-center tabular">{Math.round(zoom * 100)}%</span>
+            <button aria-label="放大成图" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} className="p-1 rounded hover:bg-[#ecebe7] cursor-pointer">
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       <div className="figure-body flex-1 flex min-h-0">
         {/* Main viewport */}
-        <div className="flex-1 overflow-auto p-4 flex items-center justify-center relative">
+        <div className="flex-1 overflow-auto p-9 flex items-center justify-center relative">
           {mode === "single" && current && (
             <div
               ref={imgContainerRef}
@@ -171,7 +202,7 @@ export function FigureWorkbench({ selectedPath, onSelect }: { selectedPath?: str
               onMouseMove={moveDraw}
               onMouseUp={endDraw}
               style={{ transform: `scale(${zoom})`, transformOrigin: "center" }}
-              className={`relative shadow-lg bg-white inline-block transition-transform ${annotating ? "cursor-crosshair" : ""}`}
+              className={`relative bg-white p-3 border border-[#dfded8] inline-block transition-transform ${annotating ? "cursor-crosshair" : ""}`}
             >
               <img
                 src={figureImgUrl(current.png_path || current.svg_path)}
@@ -300,7 +331,7 @@ export function FigureWorkbench({ selectedPath, onSelect }: { selectedPath?: str
                         setChatDraft(`请修复图 ${current.name}：${hint}`);
                         setRightPaneTab("chat");
                       }}
-                      className="px-2 py-0.5 rounded bg-[#0f766e] text-white text-[10px]"
+                      className="px-2.5 py-0.5 rounded bg-[#b52a24] text-white text-[11px]"
                     >
                       填入修复
                     </button>

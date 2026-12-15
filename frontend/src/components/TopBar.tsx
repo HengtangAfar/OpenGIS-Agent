@@ -72,23 +72,21 @@ export function TopBar({
 
   return (
     <header className="studio-header">
-      <div className="studio-brand">
-        <img
-          src="/pixel-earth.png"
-          alt="OpenGIS Studio"
-          width={22}
-          height={22}
-          className="size-[22px] object-contain [image-rendering:pixelated]"
-        />
-        <strong>
-          OpenGIS <span>Studio</span>
-        </strong>
-      </div>
+      <div className="flex items-center gap-4 min-w-0">
+        <div className="studio-brand">
+          <span className="brand-seal" aria-hidden="true" />
+          <strong>
+            OpenGIS <span>Studio</span>
+          </strong>
+        </div>
 
-      <button className="project-button" title={projectDir} onClick={handleOpenFolder}>
-        <FolderOpen size={14} className="text-[#0f766e] shrink-0" />
-        <span>{projectDir.split(/[\\/]/).filter(Boolean).pop() || projectDir || "工作目录"}</span>
-      </button>
+        <span className="swiss-sep-v" aria-hidden="true" />
+
+        <button className="project-button" title={projectDir} onClick={handleOpenFolder}>
+          <FolderOpen size={13} className="text-[#575650] shrink-0" />
+          <span>{projectDir.split(/[\\/]/).filter(Boolean).pop() || projectDir || "工作目录"}</span>
+        </button>
+      </div>
 
       <div className="session-controls">
         <select
@@ -108,10 +106,13 @@ export function TopBar({
 
         <button className="icon-btn" title="新建会话" aria-label="新建会话" onClick={() => setNewSessPromptOpen(true)}>
           <Plus size={14} />
+          <span>新建</span>
         </button>
 
+        <span className="swiss-sep-v" aria-hidden="true" />
+
         <span
-          className="hidden sm:inline-block text-[11px] text-[#4b5b63] px-1.5 font-mono"
+          className="hidden sm:inline-block text-xs text-[#575650] px-1.5 tabular"
           title={`缓存命中 ${(usage.cache_hit_ratio * 100).toFixed(1)}% · 输入 ${usage.prompt_tokens} · 输出 ${usage.completion_tokens}`}
         >
           ¥{usage.estimated_cny.toFixed(2)}
@@ -124,25 +125,26 @@ export function TopBar({
           onClick={() => setSettingsOpen(true)}
         >
           <Settings size={14} />
+          <span className="hidden sm:inline">设置</span>
         </button>
       </div>
 
       {folderOpen && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleSubmitFolder} className="bg-white text-slate-900 rounded-md shadow-xl border border-[#d8e0dc] w-full max-w-md p-4 space-y-3">
-            <h3 className="font-semibold text-sm">切换工作目录</h3>
+        <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleSubmitFolder} className="bg-white text-[#181817] rounded border border-[#dfded8] w-full max-w-md p-5 space-y-4">
+            <h3 className="font-medium text-sm">切换工作目录</h3>
             <input
               type="text"
               value={folderInput}
               onChange={(e) => setFolderInput(e.target.value)}
-              className="w-full border border-[#d8e0dc] rounded px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-[#0f766e]"
+              className="w-full border border-[#dfded8] rounded px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#181817]"
               placeholder="输入绝对路径，如 D:/gis_project"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setFolderOpen(false)} className="px-3 py-1.5 text-xs rounded border border-[#d8e0dc]">
+              <button type="button" onClick={() => setFolderOpen(false)} className="px-3.5 py-1.5 text-xs rounded border border-[#dfded8] text-[#575650] hover:bg-[#f4f4f1]">
                 取消
               </button>
-              <button type="submit" className="px-3 py-1.5 text-xs rounded bg-[#0f766e] text-white hover:bg-[#115e59]">
+              <button type="submit" className="px-3.5 py-1.5 text-xs rounded bg-[#b52a24] text-white hover:opacity-90">
                 切换
               </button>
             </div>
@@ -151,21 +153,21 @@ export function TopBar({
       )}
 
       {newSessPromptOpen && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleCreateSession} className="bg-white text-slate-900 rounded-md shadow-xl border border-[#d8e0dc] w-full max-w-sm p-4 space-y-3">
-            <h3 className="font-semibold text-sm">新建会话</h3>
+        <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4">
+          <form onSubmit={handleCreateSession} className="bg-white text-[#181817] rounded border border-[#dfded8] w-full max-w-sm p-5 space-y-4">
+            <h3 className="font-medium text-sm">新建会话</h3>
             <input
               type="text"
               value={newSessName}
               onChange={(e) => setNewSessName(e.target.value)}
-              className="w-full border border-[#d8e0dc] rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-[#0f766e]"
+              className="w-full border border-[#dfded8] rounded px-3 py-2 text-xs focus:outline-none focus:border-[#181817]"
               placeholder="名称（可留空）"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setNewSessPromptOpen(false)} className="px-3 py-1.5 text-xs rounded border border-[#d8e0dc]">
+              <button type="button" onClick={() => setNewSessPromptOpen(false)} className="px-3.5 py-1.5 text-xs rounded border border-[#dfded8] text-[#575650] hover:bg-[#f4f4f1]">
                 取消
               </button>
-              <button type="submit" className="px-3 py-1.5 text-xs rounded bg-[#0f766e] text-white hover:bg-[#115e59]">
+              <button type="submit" className="px-3.5 py-1.5 text-xs rounded bg-[#b52a24] text-white hover:opacity-90">
                 创建
               </button>
             </div>
