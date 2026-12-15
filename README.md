@@ -137,3 +137,11 @@ Windows 环境请将 `command` 替换为 `.venv\\Scripts\\python.exe`（或便�
 ## 路线图与贡献
 
 项目后续规划、跨平台打包进度及贡献规范详见 [路线图与贡献指南（CONTRIBUTION_AND_NEXT_STEPS.md）](CONTRIBUTION_AND_NEXT_STEPS.md)。
+
+---
+
+## 开源协议与第三方资源声明
+
+- 本项目源码基于 [MIT License](LICENSE) 开源。
+- 随包内置的第三方字体（如 `Source Serif 4`、`LXGW WenKai` 遵循 SIL OFL-1.1；`MiSans` 遵循小米字体免费商用许可）及测试/示例地理数据均遵循其各自原授权协议。
+

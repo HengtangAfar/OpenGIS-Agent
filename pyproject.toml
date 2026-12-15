@@ -7,6 +7,7 @@ name = "gis-agent"
 version = "9.2.2"
 description = "OpenGIS-Agent: Verifiable Geospatial Coding & Publication-Grade Cartography Agent (Python / GeoPandas / Rasterio / PyQGIS / MCP)"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "httpx>=0.27",
