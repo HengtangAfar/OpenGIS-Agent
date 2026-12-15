@@ -21,7 +21,7 @@ from matplotlib.figure import Figure
 from matplotlib.image import AxesImage
 from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
-from matplotlib.text import Annotation, Text
+from matplotlib.text import Text
 from matplotlib.transforms import Bbox
 import numpy as np
 from PIL import Image
@@ -338,28 +338,18 @@ def _compute_cartography_hygiene_diagnostics(
 
     # 2. 实心白底/带框标注检测
     skip_gids = {"legend", "colorbar", "bivariate_legend", "size_legend"}
-    check_axes = (
-        [p.axes for p in map_panels if p.axes.get_visible()]
-        if map_panels
-        else [ax for ax in figure.axes if ax.get_visible()]
-    )
     boxed_annotations: list[str] = []
-    for ax in check_axes:
-        if ax.get_gid() in skip_gids:
+    metadata_texts: list[str] = []
+    metadata_label = re.compile(r"^\s*(?:数据(?:来源)?|底图(?:来源)?|来源|(?:data\s+)?sources?|data|basemap)\s*[:：]", re.I)
+    texts = [*figure.texts, *(text for ax in figure.axes if ax.get_visible() for text in ax.texts)]
+    for text in texts:
+        label = text.get_text().strip()
+        if not text.get_visible() or not label or text.get_alpha() == 0:
             continue
-        for ann in ax.findobj(Annotation):
-            if getattr(ann, "axes", None) is not ax:
-                continue
-            if not ann.get_visible() or not ann.get_text().strip():
-                continue
-            bp = ann.get_bbox_patch()
-            if bp is None:
-                continue
-            fc = bp.get_facecolor()
-            if fc is not None and len(fc) >= 4 and float(fc[3]) > 0.15:
-                boxed_annotations.append(ann.get_text().strip()[:60])
-                if len(boxed_annotations) >= 10:
-                    break
+        metadata_texts.extend(line.strip()[:60] for line in label.splitlines() if metadata_label.match(line))
+        patch = text.get_bbox_patch()
+        if patch is not None and patch.get_visible() and patch.get_facecolor()[3] > 0.15:
+            boxed_annotations.append(label[:60])
 
     # 3. 坐标轴双刻度重叠检测（原始数字/1e6 刻度 与 °E/W/N/S 手写经纬度共存）
     tick_axes = (
@@ -692,16 +682,31 @@ def _compute_cartography_hygiene_diagnostics(
                         return 0.0
                     return float(np.mean(mask_arr[ir0:ir1, ic0:ic1]))
 
+                # 装饰物检测排除 zorder <= 1.5 的淡灰邻区背景底图，避免比例尺落在墨西哥/邻省灰底上误报
+                fg_toggled = [
+                    ch for ch in ax.get_children()
+                    if ch.get_visible() and getattr(ch, "get_zorder", lambda: 0)() <= 1.5
+                    and getattr(ch, "get_gid", lambda: None)() not in ignore_chrome
+                ]
+                for ch in fg_toggled:
+                    ch.set_visible(False)
+                try:
+                    fg_mask = compute_ax_ink_mask(ax, ignore_gids=ignore_chrome) if fg_toggled else base_mask
+                finally:
+                    for ch in fg_toggled:
+                        ch.set_visible(True)
+                if fg_mask.shape != base_mask.shape:
+                    fg_mask = base_mask
                 sb_bb = _union_gid_bbox("scalebar")
                 na_bb = _union_gid_bbox("north_arrow")
                 note_bb = _union_gid_bbox("approval_note")
                 badge_bb = _union_gid_bbox("panel_badge")
                 if sb_bb is not None:
-                    sb_ratio = _mask_overlap(sb_bb)
+                    sb_ratio = _mask_overlap(sb_bb, fg_mask)
                     if sb_ratio > 0.06:
                         chrome_overlaps.append(f"{panel.name}: scalebar overlaps map content ({sb_ratio:.0%})")
                 if na_bb is not None:
-                    na_ratio = _mask_overlap(na_bb)
+                    na_ratio = _mask_overlap(na_bb, fg_mask)
                     if na_ratio > 0.12:
                         chrome_overlaps.append(f"{panel.name}: north_arrow overlaps map content ({na_ratio:.0%})")
                 if sb_bb is not None:
@@ -817,14 +822,15 @@ def _compute_cartography_hygiene_diagnostics(
                     if sb_ry > 0.55:
                         chrome_zone_issues.append(f"{panel.name}: scalebar in upper half (rel_y={sb_ry:.2f}); move to lower zone")
 
-                # 地图内部单行标签缺失白色光晕检测
+                # 地图内部单行标签缺失白色光晕检测（仅在标签实际压过边界线或高优先级要素时告警，避免淡底色误报）
                 if ax.get_gid() not in {"locator_inset", "south_china_sea_inset"}:
-                    has_geo_fills = any(
-                        getattr(ch, "get_visible", lambda: False)()
-                        and isinstance(ch, (PolyCollection, PatchCollection, LineCollection, PathCollection, AxesImage))
-                        for ch in ax.get_children()
-                    )
-                    if has_geo_fills:
+                    hi_edge_artists = [
+                        ch for ch in ax.get_children()
+                        if ch.get_visible() and getattr(ch, "get_zorder", lambda: 0)() >= 6.5
+                        and getattr(ch, "get_gid", lambda: None)() not in ignore_with_legend
+                        and not isinstance(ch, (Legend, Text))
+                    ]
+                    if hi_edge_artists:
                         for txt in ax.texts:
                             if not txt.get_visible() or id(txt) in inactive_ids or id(txt) in legend_text_owner:
                                 continue
@@ -1033,6 +1039,8 @@ def _compute_cartography_hygiene_diagnostics(
         "subtitle_candidates": subtitle_candidates[:5],
         "callout_box_warning": bool(boxed_annotations),
         "boxed_annotations": boxed_annotations[:10],
+        "metadata_text_warning": bool(metadata_texts),
+        "metadata_texts": metadata_texts[:10],
         "duplicate_axis_ticks_warning": bool(duplicate_tick_axes),
         "duplicate_tick_axes": duplicate_tick_axes[:5],
         "bare_axis_label_warning": bool(bare_axis_label_axes),
@@ -1132,6 +1140,10 @@ def _build_layout_fix_hints(layout_diag: dict[str, Any]) -> list[str]:
             "Use label_context_polygons(ax, gdf, col, exclude_geom=...) for neighbor labels so text never overflows the map frame.",
         ),
         (
+            bool(hyg.get("metadata_text_warning")),
+            "Move data and basemap source notes from the canvas and legend to the written summary.",
+        ),
+        (
             bool(hyg.get("callout_box_warning")),
             "Remove opaque bbox= patches on map annotations; use plain haloed text or add_leader_callouts instead.",
         ),
@@ -1210,8 +1222,10 @@ def parse_manifest_hygiene(manifest_or_path: dict[str, Any] | str | Path) -> dic
     else:
         return {"ok": False, "error": "manifest 参数类型无效。"}
 
-    diag = data.get("layout_diagnostics") or {}
-    hyg = diag.get("hygiene") or {}
+    diag = data.get("layout_diagnostics") if isinstance(data, dict) else None
+    hyg = diag.get("hygiene") if isinstance(diag, dict) else None
+    if not isinstance(hyg, dict) or not any(key.endswith("_warning") and isinstance(value, bool) for key, value in hyg.items()):
+        return {"ok": False, "error": "manifest 缺少有效的地图体检结果。"}
     typo = diag.get("typography") or {}
     warnings = [
         *[k for k, v in hyg.items() if k.endswith("_warning") and v],
@@ -1223,7 +1237,7 @@ def parse_manifest_hygiene(manifest_or_path: dict[str, Any] | str | Path) -> dic
         "unhaloed_labels", "duplicate_legends", "alignment_issues",
         "scientific_offset_axes", "duplicate_badges", "cluttered_annotations",
         "chrome_overlaps", "crowded_components", "clipped_texts", "frame_overflow_texts",
-        "subtitle_candidates",
+        "subtitle_candidates", "boxed_annotations", "metadata_texts",
     )
     details = {k: hyg[k] for k in detail_keys if hyg.get(k)}
     if typo.get("non_even_font_sizes"):

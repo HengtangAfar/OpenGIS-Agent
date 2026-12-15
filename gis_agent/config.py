@@ -31,6 +31,14 @@ def configured_fonts(project: Path) -> tuple[Path, ...]:
     return tuple((path if path.is_absolute() else project / path).resolve() for path in paths)
 
 
+def infer_model_supports_images(model: str) -> bool:
+    """Default vision on for all providers/models except known legacy text-only endpoints."""
+    low = model.strip().lower()
+    if low in {"deepseek-chat", "deepseek-reasoner", "deepseek-v3", "deepseek-r1"}:
+        return False
+    return True
+
+
 def configured_model() -> ModelConfig:
     provider = os.environ.get("GIS_AGENT_PROVIDER", "deepseek")
     if provider not in {"deepseek", "openai", "compatible"}:
@@ -40,7 +48,7 @@ def configured_model() -> ModelConfig:
     window = os.environ.get("GIS_AGENT_CONTEXT_WINDOW", "1048576" if deepseek else "")
     if not model or not window:
         raise ValueError("请设置 GIS_AGENT_MODEL 和 GIS_AGENT_CONTEXT_WINDOW。")
-    flash = deepseek and model == "deepseek-flash"
+    supports_images = configured_bool("GIS_AGENT_VISION", infer_model_supports_images(model))
     base_url = {
         "deepseek": "https://api.deepseek.com",
         "openai": "https://api.openai.com/v1",
@@ -65,8 +73,8 @@ def configured_model() -> ModelConfig:
             "GIS_AGENT_OUTPUT_PARAMETER",
             "max_completion_tokens" if provider == "openai" else "max_tokens",
         ),
-        supports_images=configured_bool("GIS_AGENT_VISION", flash),
-        image_tokens=int(os.environ.get("GIS_AGENT_IMAGE_TOKENS", "1024" if flash else "0")),
+        supports_images=supports_images,
+        image_tokens=int(os.environ.get("GIS_AGENT_IMAGE_TOKENS", "1024" if supports_images else "0")),
     )
 
 

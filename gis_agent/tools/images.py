@@ -16,8 +16,7 @@ def make_image_tool(directory: Path) -> Tool:
             if count[0] >= 3:
                 res["budget_notice"] = (
                     f"本会话已调用 read_image {count[0]} 次。"
-                    "若 layout_diagnostics 全部警告为 false 且无明显遮挡/裁切，"
-                    "请立即导出最终 PNG+SVG 并调用 finish_task，严禁继续连续切块微调。"
+                    "先检查副标题、说明框和数据声明尾注，再核对遮挡、裁切和最新导出的版面告警。"
                 )
         return res
 

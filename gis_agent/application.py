@@ -5,6 +5,7 @@ from functools import partial
 import hashlib
 import os
 from pathlib import Path
+import re
 from threading import Event
 from typing import Any
 from uuid import uuid4
@@ -242,6 +243,22 @@ class AgentFactory:
                 protected_paths=protected_paths,
                 cancel_event=cancel_event,
             )
+
+        def requested_output_root() -> Path | None:
+            root = self.config.output_root.resolve()
+            if output_dir.resolve() == root:
+                return None
+            for message in reversed(messages):
+                if message.get("role") != "user":
+                    continue
+                prompt = str(message.get("content", "")).replace("\\", "/")
+                target = re.escape(root.as_posix())
+                if re.search(rf"(?:保存|输出|写入|导出|save|output|write|export)[^\n]{{0,60}}?{target}(?=$|[/\s`'\"，。])", prompt, re.I):
+                    return root
+                if not message.get("in_reply_to"):
+                    break
+            return None
+
         tools = [
             *make_file_tools(allowed_roots=allowed_write_roots, protected_paths=protected_paths),
             *qgis_tools,
@@ -251,6 +268,7 @@ class AgentFactory:
                 output_dir / "python_logs",
                 self.config.font_files,
                 watch_roots=(output_dir,),
+                requested_output_root=requested_output_root,
                 protected_paths=protected_paths,
                 cancel_event=cancel_event,
             ),
@@ -307,6 +325,7 @@ def open_conversation(
     session_id: str,
     *,
     api_key: str | None = None,
+    task_output_root: bool = False,
     on_event: EventCallback | None = None,
     extra_tools: list[Tool] | None = None,
     workspace_context: WorkspaceContext | None = None,
@@ -320,7 +339,7 @@ def open_conversation(
     active_cancel = cancel_event if cancel_event is not None else Event()
     store = SessionStore(config.session_root, session_id)
     config.session_root.mkdir(parents=True, exist_ok=True)
-    output_dir = config.output_root / session_id
+    output_dir = config.output_root if task_output_root else config.output_root / session_id
     output_dir.mkdir(parents=True, exist_ok=True)
     messages = store.read_record()
     qgis = QGISClient(config.qgis.process_launcher, cancel_event=active_cancel) if config.qgis is not None else None

@@ -880,11 +880,13 @@ def add_clean_legend(
     if nodata_label:
         handles.append(Patch(facecolor=nodata_color, edgecolor="#888888", linewidth=0.5, hatch=nodata_hatch, label=nodata_label))
 
+    expand = ax.get_gid() == "composite_sidebar_legend" and bbox_to_anchor is None
     legend = ax.legend(
         handles=handles,
         title=title,
         loc=loc,
         ncol=ncol,
+        **({"mode": "expand", "borderaxespad": 0} if expand else {}),
         frameon=frameon,
         fontsize=item_pt,
         title_fontsize=hdr_pt,

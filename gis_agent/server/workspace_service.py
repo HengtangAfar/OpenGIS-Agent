@@ -117,6 +117,12 @@ class WorkspaceService:
                 max_tok = DEEPSEEK_MAX_OUTPUT_TOKENS if provider == "deepseek" else min(cfg.model.max_tokens, 16384)
                 win = 1_048_576 if provider == "deepseek" else cfg.model.context_window
                 tok = "deepseek-ai/DeepSeek-V4.1-Flash-1017" if provider == "deepseek" else "bytes"
+                from gis_agent.config import infer_model_supports_images
+
+                explicit_vision = settings.get("supports_images")
+                vis_on = bool(explicit_vision) if explicit_vision is not None else (
+                    infer_model_supports_images(model_name) or cfg.model.supports_images
+                )
                 new_model = ModelConfig(
                     model=model_name,
                     base_url=settings.get("base_url") or default_url,
@@ -125,8 +131,8 @@ class WorkspaceService:
                     tokenizer=tok,
                     provider=provider,
                     output_parameter="max_completion_tokens" if provider == "openai" else "max_tokens",
-                    supports_images=(provider == "deepseek" and model_name == "deepseek-flash") or cfg.model.supports_images,
-                    image_tokens=cfg.model.image_tokens or 1024,
+                    supports_images=vis_on,
+                    image_tokens=(cfg.model.image_tokens or 1024) if vis_on else 0,
                 )
                 api_env = {
                     "deepseek": "DEEPSEEK_API_KEY",

@@ -263,6 +263,11 @@ def test_skill_format_links_language_and_disclosure() -> None:
             if path.suffix not in {".py", ".md"}:
                 continue
             content = path.read_text(encoding="utf-8")
+            if path == SKILLS / "gis-cartography" / "SKILL.md":
+                opening = content.split("## 1.", 1)[0]
+                for rule in ("Map != Report", "`数据：`", "`底图：`", "`Sources:`", "`export_figure()`"):
+                    assert rule in opening
+                content = content.replace("`数据：`", "", 1).replace("`底图：`", "", 1)
             assert not re.search(r"[\u4e00-\u9fff]", content), path
             if path.suffix == ".md":
                 for target in re.findall(r"\]\(([^)]+)\)", content):
@@ -875,6 +880,8 @@ def test_v905_cartographic_primitives_and_layout_diagnostics(tmp_path: Path, mon
             add_scalebar_and_north(ax_geo, crs_units="degree", north=False)
             c_in = add_locator_inset(ax_geo, [0.03, 0.12, 0.22, 0.22], shape="circle", projection=ccrs.Orthographic(10, 30))
             assert hasattr(c_in, "projection")
+            assert c_in.spines["geo"].get_visible()
+            assert all(not spine.get_visible() for name, spine in c_in.spines.items() if name != "geo")
             geo_res = export_figure(fig_geo, tmp_path / "cartopy_geo", formats=("png",), map_panels=(MapPanel("global", ax_geo, proj.proj4_init),))
             assert geo_res["ok"]
         finally:
@@ -1865,6 +1872,7 @@ def test_v92_read_image_budget_notice(tmp_path: Path) -> None:
     assert r1["ok"] and r1["read_image_calls"] == 1 and "budget_notice" not in r1
     assert r2["ok"] and r2["read_image_calls"] == 2 and "budget_notice" not in r2
     assert r3["ok"] and r3["read_image_calls"] == 3 and "budget_notice" in r3
+    assert "副标题" in r3["budget_notice"] and "finish_task" not in r3["budget_notice"]
 
 
 def test_v921_fix_hints_and_smooth_contours(tmp_path: Path) -> None:

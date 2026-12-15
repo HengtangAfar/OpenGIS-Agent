@@ -6,6 +6,10 @@ compatibility: Requires the checkout's plotting helpers plus Matplotlib, GeoPand
 
 # Thematic Cartography (Progressive Router)
 
+**Map != Report.** Use a single title. No subtitles, gray or white explanation boxes, or source footnotes such as `Sources:`, `数据：` or `底图：`. Put attribution and methods in the written summary. Check these first with `read_image`.
+
+**Always use `export_figure()`** for the final PNG and its matching `manifest.json`. Never deliver a bare `fig.savefig()` export.
+
 Reuse verified analytical layers, fields, units, and CRS directly; never fabricate unverified geometry or re-stage already prepared datasets. Match figure text language cleanly to the user prompt (never mix Chinese and English headers). Always pair this skill with [gis-color-design](../gis-color-design/SKILL.md) on formal thematic/overlay figures.
 
 ## 1. Five Non-Negotiable Floors
@@ -36,6 +40,7 @@ Read **ONLY the single booklet + single short script** for your current map type
 - **Hard bans**:
   - NEVER write scratch probe scripts (`explore_*.py`, `test_cmap*.py`, `probe_*.py`, `read_diag.py`).
   - NEVER call `read_image` more than **3 times total** on a task (never slice/crop the same image 4 times in a row).
+  - **Skeleton Integrity**: When you use `create_study_area_layout`, `create_composite_layout`, or `create_thematic_layout`, draw directly inside the returned axes (`ax_macro`, `ax_region`, `ax_main`, `ax_cbar`, `ax_legend`, `stat_axes`) and NEVER override them with `ax.set_position(...)` or extra `fig.add_axes(...)`. Keep city/place labels inside or adjacent to their own polygon (`<= 14 pt` offset) with `withStroke` halo rather than letting `adjustText` fling names into the sea.
   - Stop and deliver once `layout_diagnostics` warnings are clear and no overlap/clipping exists — do NOT burn extra turns chasing subjective tint tweaks (users have editable SVG).
 
 For Studio figures, apply the current task's explicit choices first, then saved cartography preferences (`north_style`, `scale_style`), then defaults above.

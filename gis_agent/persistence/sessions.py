@@ -100,9 +100,12 @@ def micro_result_view(result: Any, source: dict[str, Any]) -> str:
     return json_text(view)
 
 
-def result_view(result: Any, limit: int, source: dict[str, Any]) -> str:
+def result_view(result: Any, limit: int, source: dict[str, Any], *, tool_name: str | None = None) -> str:
     text = json_text(result)
-    if len(text) <= limit:
+    if len(text) <= limit or (
+        tool_name == "read_file" and isinstance(result, dict) and result.get("ok") is True
+        and Path(str(result.get("path"))).name.lower() == "skill.md"
+    ):
         return text
     view: dict[str, Any] = {"truncated": True, "source": source}
     if isinstance(result, dict):
@@ -234,7 +237,7 @@ class SessionStore:
                 "path": path.relative_to(self.root).as_posix(), "characters": len(text),
                 "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             }
-            message["content"] = result_view(view_result, limit, {"path": str(path)})
+            message["content"] = result_view(view_result, limit, {"path": str(path)}, tool_name=name)
         return message
 
     def _tool_value_and_source(self, message: dict[str, Any], index: int) -> tuple[Any, dict[str, Any]]:
@@ -300,6 +303,6 @@ class SessionStore:
                     item.pop("images", None)
                 elif "asset" in message or (name not in CONTROL_TOOLS and len(item["content"]) > limit):
                     value, source = self._tool_value_and_source(message, index)
-                    item["content"] = result_view(value, limit, source)
+                    item["content"] = result_view(value, limit, source, tool_name=name)
             projected.append(item)
         return projected

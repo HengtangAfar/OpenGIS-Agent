@@ -10,9 +10,9 @@ from typing import Any
 SKIP_DIRS = {"__pycache__", ".git", ".pytest_cache", "python_logs", ".venv"}
 
 
-def snapshot_files(roots: tuple[Path, ...], max_entries: int = 5000) -> dict[str, tuple[int, int]]:
+def snapshot_files(roots: tuple[Path, ...], max_entries: int = 5000, *, direct_root: Path | None = None) -> dict[str, tuple[int, int]]:
     entries: dict[str, tuple[int, int]] = {}
-    for root in roots:
+    for root in (*roots, direct_root) if direct_root else roots:
         resolved = root.expanduser().resolve()
         if not resolved.exists():
             continue
@@ -21,7 +21,7 @@ def snapshot_files(roots: tuple[Path, ...], max_entries: int = 5000) -> dict[str
             entries[str(resolved)] = (stat.st_mtime_ns, stat.st_size)
             continue
         for current, dirs, files in os.walk(resolved):
-            dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".assets")]
+            dirs[:] = [] if root == direct_root else [d for d in dirs if d not in SKIP_DIRS and not d.endswith(".assets")]
             for name in files:
                 if len(entries) >= max_entries:
                     return entries
@@ -38,7 +38,7 @@ def extract_explicit_paths(structured_result: Any) -> list[str]:
     if not isinstance(structured_result, dict):
         return []
     found: list[str] = []
-    for key in ("artifacts", "outputs", "files"):
+    for key in ("artifacts", "outputs", "files", "manifest"):
         value = structured_result.get(key)
         if isinstance(value, str):
             found.append(value)
@@ -122,12 +122,13 @@ def run_process(
     stderr_path: Path,
     timeout_sec: int = 180,
     watch_roots: tuple[Path, ...] = (),
+    direct_root: Path | None = None,
     protected_paths: tuple[Path, ...] = (),
     cancel_event: Event | None = None,
 ) -> dict[str, Any]:
     if not 1 <= timeout_sec <= 3600:
         raise ValueError("timeout_sec 必须在 1 到 3600 秒之间。")
-    before_outputs = snapshot_files(watch_roots) if watch_roots else {}
+    before_outputs = snapshot_files(watch_roots, direct_root=direct_root)
     before_protected = snapshot_files(protected_paths) if protected_paths else {}
     flags = (subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else 0
     started = perf_counter()
@@ -166,7 +167,7 @@ def run_process(
                 continue
 
     elapsed_ms = round((perf_counter() - started) * 1000, 2)
-    after_outputs = snapshot_files(watch_roots) if watch_roots else {}
+    after_outputs = snapshot_files(watch_roots, direct_root=direct_root)
     tampered: list[str] = []
     if protected_paths:
         after_protected = snapshot_files(protected_paths)

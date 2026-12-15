@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from gis_agent.core.planning import Plan, STEP_STATUSES
+from gis_agent.runtime.map_manifest import map_delivery_error
 from gis_agent.runtime.runner import snapshot_files
 from gis_agent.tools.base import Tool
 
@@ -77,6 +78,10 @@ def finish_task(
             "error": "unresolved非空，不能completed。请处理尚未满足的要求，或用partial/blocked/needs_input结束；正常近似和格式说明写summary。",
             "unresolved": unresolved,
         }
+    if status == "completed":
+        candidates = artifacts or ([str(output_dir)] if output_dir is not None else [])
+        if error := map_delivery_error(candidates, summary):
+            return error
     reasons = {"missing_input", "business_decision", "data_quality", "unsupported", "capability_limit"}
     if reason is not None and reason not in reasons:
         return {"ok": False, "error": "reason类型无效。"}

@@ -35,6 +35,7 @@ class StudyAreaLayout:
     theme: dict[str, Any]
     panel_axes: dict[str, Axes]
     mode: str
+    ax_legend: Axes | None = None
 
 
 @dataclass
@@ -94,6 +95,7 @@ def create_study_area_layout(
     fig_width: float = 8.8,
     fig_height: float | None = None,
     panel_labels: Sequence[str] | None = None,
+    legend_pos: str | None = None,
     theme_style: str = "light_geo",
     dpi: int = 300,
 ) -> StudyAreaLayout:
@@ -101,31 +103,57 @@ def create_study_area_layout(
     mode_norm = mode.strip().lower()
     if mode_norm not in {"3panel_left", "3panel_top", "2panel_side"}:
         raise ValueError(f"不支持的区位图 mode '{mode}'；可选 '3panel_left'、'3panel_top' 或 '2panel_side'。")
+    leg_pos = legend_pos.strip().lower() if isinstance(legend_pos, str) and legend_pos.strip() else None
+    if leg_pos not in {None, "right"}:
+        raise ValueError(f"不支持的 legend_pos '{legend_pos}'；可选 None 或 'right'。")
 
     theme = apply_publication_theme(theme_style, fig_width=fig_width)
     badge_pt = float(theme["fonts"]["T2"])
+    ax_legend: Axes | None = None
 
     if mode_norm == "3panel_left":
-        h = float(fig_height) if fig_height is not None else round(fig_width * 0.66, 2)
-        fig = plt.figure(figsize=(fig_width, h), dpi=dpi)
-        gs = fig.add_gridspec(
-            2,
-            2,
-            width_ratios=[0.35, 0.65],
-            height_ratios=[1.0, 1.0],
-            left=0.065,
-            right=0.935,
-            top=0.955,
-            bottom=0.075,
-            wspace=0.22,
-            hspace=0.20,
-        )
-        ax_macro = fig.add_subplot(gs[0, 0])
-        ax_region = fig.add_subplot(gs[1, 0])
-        ax_main = fig.add_subplot(gs[:, 1])
+        w_eff = fig_width if (leg_pos is None or fig_width >= 10.0) else round(fig_width * 1.15, 2)
+        h = float(fig_height) if fig_height is not None else round(w_eff * (0.62 if leg_pos == "right" else 0.70), 2)
+        fig = plt.figure(figsize=(w_eff, h), dpi=dpi)
+        if leg_pos == "right":
+            gs = fig.add_gridspec(
+                2,
+                3,
+                width_ratios=[0.30, 0.50, 0.20],
+                height_ratios=[1.0, 1.0],
+                left=0.055,
+                right=0.965,
+                top=0.875,
+                bottom=0.085,
+                wspace=0.18,
+                hspace=0.22,
+            )
+            ax_macro = fig.add_subplot(gs[0, 0])
+            ax_region = fig.add_subplot(gs[1, 0])
+            ax_main = fig.add_subplot(gs[:, 1])
+            ax_legend = fig.add_subplot(gs[:, 2])
+            ax_legend.set_axis_off()
+        else:
+            gs = fig.add_gridspec(
+                2,
+                2,
+                width_ratios=[0.35, 0.65],
+                height_ratios=[1.0, 1.0],
+                left=0.065,
+                right=0.935,
+                top=0.875,
+                bottom=0.085,
+                wspace=0.22,
+                hspace=0.22,
+            )
+            ax_macro = fig.add_subplot(gs[0, 0])
+            ax_region = fig.add_subplot(gs[1, 0])
+            ax_main = fig.add_subplot(gs[:, 1])
         labels = ("(a)", "(b)", "(c)") if panel_labels is None else tuple(panel_labels)
         axes_seq = (ax_macro, ax_region, ax_main)
         panel_axes = {"macro": ax_macro, "region": ax_region, "main": ax_main}
+        if ax_legend is not None:
+            panel_axes["legend"] = ax_legend
     elif mode_norm == "3panel_top":
         h = float(fig_height) if fig_height is not None else round(fig_width * 1.15, 2)
         fig = plt.figure(figsize=(fig_width, h), dpi=dpi)
@@ -179,6 +207,7 @@ def create_study_area_layout(
         theme=theme,
         panel_axes=panel_axes,
         mode=mode_norm,
+        ax_legend=ax_legend,
     )
 
 
@@ -223,7 +252,7 @@ def create_composite_layout(
             right=0.955,
             top=0.880,
             bottom=0.095,
-            wspace=0.15,
+            wspace=0.12,
         )
         ax_map = fig.add_subplot(outer[0, 0])
 
@@ -239,6 +268,7 @@ def create_composite_layout(
         ax_cbar = fig.add_subplot(right_gs[0, 0])
         ax_cbar.set_axis_off()
         ax_legend = fig.add_subplot(right_gs[1, 0])
+        ax_legend.set_gid("composite_sidebar_legend")
         ax_legend.set_axis_off()
         for idx in range(n_stats):
             sax = fig.add_subplot(right_gs[2 + idx, 0])

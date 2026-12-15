@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from functools import partial
 import json
 import os
@@ -26,6 +27,7 @@ def run_python_script(
     font_files: tuple[Path, ...] = (),
     timeout_sec: int = 120,
     watch_roots: tuple[Path, ...] = (),
+    requested_output_root: Callable[[], Path | None] | None = None,
     protected_paths: tuple[Path, ...] = (),
     cancel_event: Event | None = None,
 ) -> dict[str, Any]:
@@ -96,6 +98,7 @@ def run_python_script(
         stderr_path=stderr_path,
         timeout_sec=timeout_sec,
         watch_roots=effective_watch,
+        direct_root=requested_output_root() if requested_output_root else None,
         protected_paths=protected_paths,
         cancel_event=cancel_event,
     )
@@ -239,6 +242,7 @@ def make_qgis_python_tools(
     font_files: tuple[Path, ...] = (),
     *,
     watch_roots: tuple[Path, ...] = (),
+    requested_output_root: Callable[[], Path | None] | None = None,
     protected_paths: tuple[Path, ...] = (),
     cancel_event: Event | None = None,
 ) -> list[Tool]:
@@ -282,6 +286,7 @@ def make_qgis_python_tools(
                 default_script_dir=(watch_roots[0] if watch_roots else log_dir.parent),
                 font_files=font_files,
                 watch_roots=watch_roots,
+                requested_output_root=requested_output_root,
                 protected_paths=protected_paths,
                 cancel_event=cancel_event,
             ),

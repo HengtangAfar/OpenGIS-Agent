@@ -283,6 +283,7 @@ def _run_opengis_task(task: dict[str, Any], cfg: AppConfig, run_tag: str) -> dic
         with open_conversation(
             tcfg,
             f"{run_tag}_{task['id']}",
+            task_output_root=True,
             on_event=lambda e: events.append({"type": e.type, **e.payload}),
         ) as conv:
             outcome = conv.send(task["prompt"])

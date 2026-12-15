@@ -4,11 +4,14 @@ Distilled from publication benchmarks (Yunnan, Dongting Basin, Tianjin, Taihu st
 
 ## Layout & Composition Rules
 
+Use `add_locator_inset(..., shape="circle")` for a globe. Keep only the circular outline. Do not add a rectangular frame or re-enable rectangular spines around the globe.
+
 1. **Default `"3panel_left"` Hierarchy & Flush Grid Alignment**:
-   - Call `create_study_area_layout("3panel_left")` (`(a)` macro top-left, `(b)` region bottom-left, `(c)` main study hero on right occupying ~65% canvas). Use `"3panel_top"` only for wide east-west regions, or `"2panel_side"` for 2-scale locators.
+   - Call `create_study_area_layout("3panel_left")` (`(a)` macro top-left, `(b)` region bottom-left, `(c)` main study hero on right occupying ~65% canvas). Pass `legend_pos="right"` if you want a dedicated flush right-hand `lay.ax_legend` sidebar aligned cleanly with `(a)` and `(c)` (never call `set_position(...)` or extra `fig.add_axes(...)` to override a skeleton!). Use `"3panel_top"` only for wide east-west regions, or `"2panel_side"` for 2-scale locators.
    - Lock panel frames flush with `ax.set_aspect("equal", adjustable="datalim")` (built into `finalize_map_panel`) so `GridSpec` outer borders align cleanly across `(a)`, `(b)`, `(c)` instead of shrinking unevenly.
    - Keep one unified language across all panels, titles, badges, and legends.
 2. **Exact Basemap Schema & Neighbor Context**:
+   - **Projection Consistency**: Keep `(b)` and `(c)` in a consistent **metric projection** — either unify `(a)/(b)/(c)` on one equal-area CRS (`CHINA_ALBERS_PROJ`) or keep the input's native Gauss-Kruger / UTM projection on `(b)` and `(c)` — rather than falling back to geographic lon/lat (`EPSG:4326`/`4490`), which vertically stretches mid-latitude provinces.
    - **China context**: `load_china_standard_basemap(crs=CHINA_ALBERS_PROJ)` returns `{"provinces", "ten_dash_line", "national_boundary"}` (`provinces` columns `["adcode", "name", "short_name", "geometry"]`).
    - **International context** (non-China regions such as Brazil/US): `load_world_context_basemap(bbox_wgs84, target_crs=crs)` returns clipped-then-projected `{"countries", "states_provinces", "coastline", "lakes"}` without antimeridian wrap artifacts (NEVER use it for China borders).
    - Never float a lone province, state, or country on blank white or a solid blue box: set sea/figure ocean background `#e8f1f8` (`ocean_soft`) and paint real neighbors at `zorder=1` in `#efeeea` with `#c4c0b8` borders, leaving comfortable geographic breathing room (~60-70% subject fill).

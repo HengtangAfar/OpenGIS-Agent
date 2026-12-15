@@ -22,6 +22,7 @@ from gis_agent.persistence.executions import ExecutionHistory, execution_id, rec
 from gis_agent.persistence.json import json_text
 from gis_agent.persistence.sessions import SessionStore, message_units
 from gis_agent.prompts import render_prompt
+from gis_agent.runtime.map_manifest import MAP_DESCRIPTION, map_delivery_error
 from gis_agent.tools.base import Tool
 from gis_agent.tools.registry import ToolRegistry
 
@@ -504,9 +505,18 @@ class Agent:
         if status in {"partial", "blocked", "needs_input"} and self.plan.unfinished():
             result = result | {"unfinished_plan": self.plan.unfinished()}
         if status == "completed":
+            request = "\n".join(str(msg.get("content", "")) for msg in self.messages[state["turn_start"] :] if msg.get("role") == "user")
             anomalies_by_path, verified_after, last_failed = _artifact_diagnostics(
                 self.store, self.messages[state["turn_start"] :]
             )
+            artifacts = result.get("artifacts") or []
+            description = request + "\n" + result.get("summary", "")
+            if MAP_DESCRIPTION.search(description) and not any(Path(raw).suffix.lower() == ".png" for raw in artifacts):
+                generated = [raw for raw in anomalies_by_path if raw.endswith(".png") and Path(raw).name != "preview.png" and Path(raw).is_file()]
+                if generated:
+                    return {"ok": False, "error": "请在 artifacts 中列出最终地图 PNG 的绝对路径，以便核对 manifest.json。"}
+            if error := map_delivery_error(artifacts, description):
+                return error
             ack = set(result.get("acknowledged_anomalies") or [])
             pending_l2: list[dict[str, Any]] = []
             for art in result.get("artifacts") or []:
@@ -829,6 +839,14 @@ def _spinning_alert(store: SessionStore, messages_slice: list[dict[str, Any]]) -
     if not entries:
         return None
 
+    latest_run = next((payload for name, _, payload in reversed(entries) if name == "run_python_script"), {})
+    layout = latest_run.get("layout_summary") or {}
+    layout_verified = latest_run.get("ok") is True and isinstance(layout, dict) and layout.get("passed") is True
+    hard_warnings = layout.get("warnings") if isinstance(layout, dict) else None
+    advice = "请先用 read_image 清理副标题、说明框和数据声明尾注，核对版面告警并用 export_figure() 导出复核。"
+    if layout_verified and not hard_warnings:
+        advice = "请先用 read_image 确认没有副标题、说明框和数据声明尾注。数值正确且无遮挡错位时，无需继续打磨，可交付。"
+
     target_script: str | None = None
     target_name = ""
     run_count = 0
@@ -860,7 +878,7 @@ def _spinning_alert(store: SessionStore, messages_slice: list[dict[str, Any]]) -
                 "pattern": "repeated_script_polishing",
                 "script": target_name,
                 "consecutive_runs": run_count,
-                "advice": "已对同一脚本连续成功微调多轮且未产出新的上游空间数据文件；若核心数值与可读性已满足要求，请停止低收益样式微调，直接完成必要核查并交付。",
+                "advice": advice,
             }
 
     ok_image_reads = [
@@ -878,7 +896,7 @@ def _spinning_alert(store: SessionStore, messages_slice: list[dict[str, Any]]) -
                 "level": "hint",
                 "pattern": "repeated_image_review",
                 "read_image_count": total_reads,
-                "advice": "本轮已多次重复检视图件；若核心内容准确且无明显遮挡错位，请停止继续微调版式白边，直接完成交付。",
+                "advice": advice,
             }
     return None
 

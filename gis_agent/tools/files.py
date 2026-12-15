@@ -59,7 +59,7 @@ def list_files(path: str, start: int = 0, limit: int = 100) -> dict[str, Any]:
 def read_file(
     path: str,
     start: int = 0,
-    limit: int = 16000,
+    limit: int | None = None,
     encoding: str = "utf-8",
 ) -> dict[str, Any]:
     target = Path(path).expanduser().resolve()
@@ -67,7 +67,7 @@ def read_file(
         return {"ok": False, "error": blocked}
     if not target.is_file():
         return {"ok": False, "error": f"文件不存在：{target}"}
-    if start < 0 or not 1 <= limit <= 32000:
+    if start < 0 or (limit is not None and not 1 <= limit <= 32000):
         return {"ok": False, "error": "start 必须非负，limit 必须在 1 到 32000 之间。"}
 
     data = target.read_bytes()
@@ -75,6 +75,8 @@ def read_file(
         text = data.decode(encoding)
     except (UnicodeError, LookupError) as error:
         return {"ok": False, "error": f"文本解码失败，请核对encoding；二进制GIS数据使用inspect_data：{error}"}
+    if limit is None:
+        limit = len(text) if target.name.lower() == "skill.md" else 16000
     end = min(start + limit, len(text))
     return {
         "ok": True,
@@ -240,7 +242,7 @@ def make_file_tools(
         ),
         Tool(
             name="read_file",
-            description="分段读取 UTF-8 文本文件（start 字符偏移，默认 limit=16000；若 truncated=true 传 start=next_start 续读）。",
+            description="读取 UTF-8 文本。SKILL.md 默认全文，其他文件默认 16000 字符。若 truncated=true，传 start=next_start 续读。",
             parameters={
                 "type": "object",
                 "properties": {

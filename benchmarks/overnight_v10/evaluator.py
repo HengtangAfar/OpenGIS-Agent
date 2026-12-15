@@ -16,6 +16,8 @@ import xml.etree.ElementTree as ET
 import numpy as np
 from PIL import Image
 
+from gis_agent.runtime.map_manifest import map_hygiene
+
 _IMAGE_EXTS = {".png"}
 _IGNORE_PNG_NAMES = {"preview.png"}
 
@@ -195,25 +197,15 @@ def analyze_svg_headless(svg_path: Path | None) -> dict[str, Any]:
 
 
 def _load_manifest_hygiene(out_dir: Path, png_path: Path | None) -> dict[str, Any]:
-    candidates: list[Path] = []
-    if png_path is not None:
-        candidates.append(png_path.parent / "manifest.json")
-    candidates.extend(sorted(p for p in out_dir.rglob("manifest.json") if "python_logs" not in p.parts))
-    for mf in candidates:
-        if mf.is_file():
-            try:
-                data = json.loads(mf.read_text(encoding="utf-8"))
-                if isinstance(diag := data.get("layout_diagnostics"), dict):
-                    return diag.get("hygiene") or {}
-            except Exception:
-                pass
-    return {}
+    return map_hygiene(png_path) if png_path is not None and png_path.is_relative_to(out_dir) else {}
 
 
 def _hygiene_penalty(hyg: dict[str, Any]) -> tuple[float, list[str]]:
     if not hyg:
         return 0.0, []
     rules: tuple[tuple[str, float, str | None], ...] = (
+        ("callout_box_warning", 5.0, "boxed_annotations"),
+        ("metadata_text_warning", 5.0, "metadata_texts"),
         ("text_overlap_warning", 12.0, "text_overlaps"),
         ("legend_overlap_warning", 12.0, "legend_overlaps"),
         ("scientific_offset_warning", 8.0, "scientific_offset_axes"),
@@ -324,6 +316,10 @@ def evaluate_task(
 
     if not inputs_unmodified:
         notes.append("INPUT_TAMPERED")
+        return {"task_id": tid, "score": 0.0, "notes": notes, "breakdown": breakdown}
+
+    if tid != "T4_china_sprawl_refusal" and not hyg:
+        notes.append("MISSING_OR_INVALID_MAP_MANIFEST")
         return {"task_id": tid, "score": 0.0, "notes": notes, "breakdown": breakdown}
 
     if tid == "T1_jiangsu_hospitals":

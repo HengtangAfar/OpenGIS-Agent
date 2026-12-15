@@ -69,6 +69,9 @@ def add_locator_inset(
     inset_ax.yaxis.label.set_visible(False)
 
     if shape == "circle":
+        for name, spine in inset_ax.spines.items():
+            if name != "geo":
+                spine.set_visible(False)
         if hasattr(inset_ax, "set_box_aspect"):
             inset_ax.set_box_aspect(1.0)
         theta = np.linspace(0.0, 2.0 * np.pi, 128)
@@ -81,8 +84,6 @@ def add_locator_inset(
                 inset_ax.spines["geo"].set_linewidth(frame_lw)
                 inset_ax.spines["geo"].set_edgecolor(frame_color)
         else:
-            for sp in inset_ax.spines.values():
-                sp.set_visible(False)
             clip_circle = Circle((0.5, 0.5), 0.5, transform=inset_ax.transAxes)
             inset_ax.patch.set_clip_path(clip_circle)
             if frame_lw > 0:
