@@ -39,6 +39,28 @@ impl BackendHandle {
                         .creation_flags(CREATE_NO_WINDOW)
                         .output();
                 }
+
+                #[cfg(target_os = "macos")]
+                {
+                    let process_group = -(proc_child.id() as libc::pid_t);
+                    unsafe {
+                        libc::kill(process_group, libc::SIGTERM);
+                    }
+
+                    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+                    while std::time::Instant::now() < deadline {
+                        if matches!(proc_child.try_wait(), Ok(Some(_))) {
+                            std::thread::sleep(Duration::from_millis(200));
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    unsafe {
+                        libc::kill(process_group, libc::SIGKILL);
+                    }
+                }
+
+                #[cfg(not(target_os = "macos"))]
                 let _ = proc_child.kill();
                 let _ = proc_child.wait();
             }
@@ -49,17 +71,24 @@ impl BackendHandle {
             *jg = 0;
             if raw != 0 {
                 unsafe {
-                    windows_sys::Win32::Foundation::CloseHandle(raw as windows_sys::Win32::Foundation::HANDLE);
+                    windows_sys::Win32::Foundation::CloseHandle(
+                        raw as windows_sys::Win32::Foundation::HANDLE,
+                    );
                 }
             }
         }
     }
 }
 
+#[cfg(windows)]
 fn find_repo_root(start: &Path) -> Option<PathBuf> {
     let mut cur = Some(start.to_path_buf());
     while let Some(dir) = cur {
-        if dir.join(".venv").join("Scripts").join("python.exe").is_file()
+        if dir
+            .join(".venv")
+            .join("Scripts")
+            .join("python.exe")
+            .is_file()
             && dir.join("gis_agent").is_dir()
         {
             return Some(dir);
@@ -69,6 +98,20 @@ fn find_repo_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+#[cfg(not(windows))]
+fn find_repo_root(start: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start.to_path_buf());
+    while let Some(dir) = cur {
+        if dir.join(".venv").join("bin").join("python").is_file() && dir.join("gis_agent").is_dir()
+        {
+            return Some(dir);
+        }
+        cur = dir.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+#[cfg(windows)]
 fn resolve_python_executable() -> Result<(PathBuf, Option<PathBuf>, PathBuf), String> {
     let exe_path = std::env::current_exe().map_err(|e| format!("无法获取程序路径: {e}"))?;
     let exe_dir = exe_path
@@ -89,15 +132,21 @@ fn resolve_python_executable() -> Result<(PathBuf, Option<PathBuf>, PathBuf), St
     if let Ok(env_py) = std::env::var("OPENGIS_PYTHON") {
         let p = PathBuf::from(env_py.trim());
         if p.is_file() {
-            let repo = find_repo_root(exe_dir).or_else(|| std::env::current_dir().ok().and_then(|d| find_repo_root(&d)));
+            let repo = find_repo_root(exe_dir).or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|d| find_repo_root(&d))
+            });
             let proj = repo.clone().unwrap_or_else(|| exe_dir.to_path_buf());
             return Ok((p, repo, proj));
         }
     }
 
-    if let Some(repo) = find_repo_root(exe_dir)
-        .or_else(|| std::env::current_dir().ok().and_then(|d| find_repo_root(&d)))
-    {
+    if let Some(repo) = find_repo_root(exe_dir).or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .and_then(|d| find_repo_root(&d))
+    }) {
         return Ok((
             repo.join(".venv").join("Scripts").join("python.exe"),
             Some(repo.clone()),
@@ -106,6 +155,71 @@ fn resolve_python_executable() -> Result<(PathBuf, Option<PathBuf>, PathBuf), St
     }
 
     Err("未找到随包 Python 运行时 (runtime/python.exe) 或开发环境 .venv。".to_string())
+}
+
+#[cfg(not(windows))]
+fn resolve_python_executable() -> Result<(PathBuf, Option<PathBuf>, PathBuf), String> {
+    let exe_path = std::env::current_exe().map_err(|e| format!("无法获取程序路径: {e}"))?;
+    let exe_dir = exe_path
+        .parent()
+        .ok_or_else(|| "无法定位程序安装目录".to_string())?;
+
+    let bundled = [
+        exe_dir.join("runtime").join("bin").join("python3"),
+        exe_dir
+            .join("..")
+            .join("Resources")
+            .join("runtime")
+            .join("bin")
+            .join("python3"),
+    ];
+    for py in bundled {
+        if py.is_file() {
+            #[cfg(target_os = "macos")]
+            let proj = {
+                // Finder launches commonly use `/` as the working directory. Keep the
+                // packaged app's default workspace writable so sessions and outputs
+                // can be created without relying on the launcher's current directory.
+                let home = std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "无法确定 macOS 用户目录".to_string())?;
+                let workspace = home.join("OpenGIS Studio");
+                std::fs::create_dir_all(&workspace)
+                    .map_err(|e| format!("无法创建默认工作区 ({}): {e}", workspace.display()))?;
+                workspace
+            };
+            #[cfg(not(target_os = "macos"))]
+            let proj = std::env::current_dir().unwrap_or_else(|_| exe_dir.to_path_buf());
+            return Ok((py, None, proj));
+        }
+    }
+
+    if let Ok(env_py) = std::env::var("OPENGIS_PYTHON") {
+        let p = PathBuf::from(env_py.trim());
+        if p.is_file() {
+            let repo = find_repo_root(exe_dir).or_else(|| {
+                std::env::current_dir()
+                    .ok()
+                    .and_then(|d| find_repo_root(&d))
+            });
+            let proj = repo.clone().unwrap_or_else(|| exe_dir.to_path_buf());
+            return Ok((p, repo, proj));
+        }
+    }
+
+    if let Some(repo) = find_repo_root(exe_dir).or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .and_then(|d| find_repo_root(&d))
+    }) {
+        return Ok((
+            repo.join(".venv").join("bin").join("python"),
+            Some(repo.clone()),
+            repo,
+        ));
+    }
+
+    Err("未找到随包 Python 运行时 (runtime/bin/python3) 或开发环境 .venv。".to_string())
 }
 
 #[cfg(windows)]
@@ -161,6 +275,7 @@ fn spawn_backend() -> Result<BackendHandle, String> {
     cmd.env("PYTHONUTF8", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONNOUSERSITE", "1")
+        .env("PYTHONDONTWRITEBYTECODE", "1")
         .env_remove("PYTHONPATH")
         .env_remove("PROJ_LIB")
         .env_remove("PROJ_DATA")
@@ -169,14 +284,19 @@ fn spawn_backend() -> Result<BackendHandle, String> {
         .stderr(Stdio::piped());
 
     if let Some(root) = &repo_root {
-        let mut py_path = root.to_string_lossy().to_string();
-        if let Ok(prev) = std::env::var("PYTHONPATH") {
-            if !prev.is_empty() {
-                py_path.push(';');
-                py_path.push_str(&prev);
-            }
+        let mut paths = vec![root.to_path_buf()];
+        if let Some(prev) = std::env::var_os("PYTHONPATH") {
+            paths.extend(std::env::split_paths(&prev));
         }
+        let py_path =
+            std::env::join_paths(paths).map_err(|e| format!("无法拼接 PYTHONPATH: {e}"))?;
         cmd.env("PYTHONPATH", py_path);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
     }
 
     #[cfg(windows)]
@@ -264,7 +384,11 @@ fn open_path_external(path: String, action: String) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        let args: Vec<&str> = if action == "reveal" { vec!["-R"] } else { vec![] };
+        let args: Vec<&str> = if action == "reveal" {
+            vec!["-R"]
+        } else {
+            vec![]
+        };
         Command::new("open")
             .args(args)
             .arg(&target)
@@ -278,7 +402,10 @@ fn open_path_external(path: String, action: String) -> Result<(), String> {
         } else {
             target.as_path()
         };
-        Command::new("xdg-open").arg(p).spawn().map_err(|e| e.to_string())?;
+        Command::new("xdg-open")
+            .arg(p)
+            .spawn()
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -289,7 +416,10 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(backend)
-        .invoke_handler(tauri::generate_handler![get_backend_config, open_path_external])
+        .invoke_handler(tauri::generate_handler![
+            get_backend_config,
+            open_path_external
+        ])
         .build(tauri::generate_context!())
         .expect("error while building OpenGIS Studio");
 

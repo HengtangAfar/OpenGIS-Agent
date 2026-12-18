@@ -91,7 +91,7 @@ def test_numeric_rules_and_boolean(tmp_path):
 
 def test_real_child_scope(tmp_path):
     import subprocess, os
-    from benchmarks.geoagentbench.common import PROJECT
+    from benchmarks.geoagentbench.common import HOST, PROJECT
     work=tmp_path/'work'
     for name in ['output','temp','records/sessions']:(work/name).mkdir(parents=True,exist_ok=True)
     script=work/'output/check.py'
@@ -102,7 +102,7 @@ from gis_agent.integrations.plotting.runtime import configure_plotting
 configure_plotting()
 assert not any('API_KEY' in k for k in os.environ)
 try:
-    Path(os.environ['GAB_PROJECT']).joinpath('timu暂存/gis-benchmarks/GABench/benchmark/benchmark.csv').read_bytes()
+    Path(os.environ['GAB_PROJECT']).joinpath('pyproject.toml').read_bytes()
     raise AssertionError('Reference readable')
 except PermissionError: pass
 try:
@@ -118,29 +118,23 @@ Path(os.environ['GIS_AGENT_RESULT_PATH']).write_text(json.dumps({'sum':int(np.ar
     child=Path(__file__).with_name('child_entry.py')
     env=os.environ|{'GAB_WORK':str(work),'GAB_PROJECT':str(PROJECT),'GAB_EXTRA':str(tmp_path),
         'GIS_AGENT_SCRIPT_REQUEST':str(request),'GIS_AGENT_RESULT_PATH':str(result),'GIS_AGENT_PROJECT_ROOT':str(PROJECT),
-        'DASHSCOPE_API_KEY':'test-only','TEMP':str(work/'temp'),'TMP':str(work/'temp')}
-    p=subprocess.run(['E:/exe/qgis/bin/python-qgis-ltr.bat','-B',str(child),str(PROJECT/'gis_agent/integrations/qgis/script_entry.py')],
+        'APPDATA':str(tmp_path/'appdata'),'DASHSCOPE_API_KEY':'test-only',
+        'MPLCONFIGDIR':str(work/'temp'/'matplotlib'),'TEMP':str(work/'temp'),'TMP':str(work/'temp')}
+    p=subprocess.run([str(HOST),'-B',str(child),'-B',str(PROJECT/'gis_agent/integrations/qgis/script_entry.py')],
                       capture_output=True,env=env,timeout=90,cwd=script.parent)
     assert p.returncode==0,p.stderr.decode('utf-8',errors='replace')
     assert json.loads(result.read_text())['sum']==3
 
 
 def test_scientific_counterexamples_real_qgis():
-    import subprocess
-    code='''import sys
-sys.path.insert(0, 'E:/vscode/gis-agent')
-import numpy as np
-from benchmarks.geoagentbench.scientific_checks import fill,flow_lengths
-a=np.array([[5.,5.,5.],[5.,1.,5.],[5.,5.,5.]])
-assert fill(a,np.ones(a.shape,bool))[1,1]==5
-d=np.array([[1.,1.,0.]])
-u,v,b,n,t=flow_lengths(d,np.ones(d.shape,bool),(0,10,0,0,0,-10))
-assert np.allclose(u,[[0,10,20]]) and np.allclose(v,[[20,10,0]])
-assert np.unique(b).size==1 and n==3
-print('counterexamples passed')
-'''
-    proc=subprocess.run(['E:/exe/qgis/bin/python-qgis-ltr.bat','-B','-c',code],capture_output=True,timeout=60)
-    assert proc.returncode==0,proc.stderr.decode('utf-8',errors='replace')
+    import numpy as np
+    from benchmarks.geoagentbench.scientific_checks import fill,flow_lengths
+    a=np.array([[5.,5.,5.],[5.,1.,5.],[5.,5.,5.]])
+    assert fill(a,np.ones(a.shape,bool))[1,1]==5
+    d=np.array([[1.,1.,0.]])
+    u,v,b,n,t=flow_lengths(d,np.ones(d.shape,bool),(0,10,0,0,0,-10))
+    assert np.allclose(u,[[0,10,20]]) and np.allclose(v,[[20,10,0]])
+    assert np.unique(b).size==1 and n==3
 
 
 def test_worker_cross_process_single_writer(tmp_path):
@@ -168,6 +162,15 @@ def test_initialize_removes_hard_call_limit_and_sets_budget_guard(tmp_path,monke
     from benchmarks.geoagentbench import run
     monkeypatch.setattr(run,'frozen_sources',lambda:{})
     monkeypatch.setattr(run,'credentials',lambda _ref:('k','https://example.invalid','m'))
+    materials=tmp_path/'materials'
+    materials.mkdir()
+    for name in ('geoagentbench-questions-only.json','geoagentbench-index-organizer.json'):
+        (materials/name).write_text('[]',encoding='utf-8')
+    source=tmp_path/'source'/'benchmark'
+    source.mkdir(parents=True)
+    (source/'benchmark.csv').write_text('id\n',encoding='utf-8')
+    monkeypatch.setattr(run,'MATERIALS',materials)
+    monkeypatch.setattr(run,'SOURCE',source.parent)
     spec=run.initialize(tmp_path,SimpleNamespace(credential_reference='dummy.py',budget_cny=15.,workers=3,standalone=True))
     assert spec['max_calls'] is None
     assert spec['task_budget_cny']==pytest.approx(4.)

@@ -345,6 +345,8 @@ class WorkspaceService:
             for root in (Path("/usr"), Path("/Applications")):
                 if root.exists():
                     candidates.append(root)
+            if sys.platform == "darwin":
+                candidates.extend(Path("/Applications").glob("QGIS*.app"))
         if proc := shutil.which("qgis_process"):
             candidates.append(Path(proc).resolve().parents[1])
 

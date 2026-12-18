@@ -231,6 +231,9 @@ def test_v922_detect_qgis_and_system_prompt_routing(tmp_path: Path, monkeypatch)
     py_bat = bin_dir / ("python-qgis-ltr.bat" if configuration.os.name == "nt" else "python3")
     proc_bat.write_text("", encoding="utf-8")
     py_bat.write_text("", encoding="utf-8")
+    if configuration.os.name != "nt":
+        proc_bat.chmod(0o755)
+        py_bat.chmod(0o755)
 
     monkeypatch.delenv("GIS_AGENT_QGIS_DIR", raising=False)
     monkeypatch.delenv("GIS_AGENT_QGIS_PROCESS", raising=False)
