@@ -15,7 +15,7 @@ from tempfile import NamedTemporaryFile
 from pydantic import BaseModel
 
 from gis_agent.adapters.credentials import Credentials
-from gis_agent.config import AppConfig, QGISConfig
+from gis_agent.config import AppConfig, QGISConfig, _mac_qgis_launchers
 from gis_agent.core.model import DEEPSEEK_MAX_OUTPUT_TOKENS, ModelConfig
 from gis_agent.runtime.probe import probe_current_python
 
@@ -47,6 +47,9 @@ def _resolve_qgis_launchers(qgis_dir: Path) -> QGISConfig | None:
     qgis_dir = qgis_dir.expanduser().resolve()
     if not qgis_dir.is_dir():
         return None
+    if sys.platform == "darwin":
+        found = _mac_qgis_launchers(qgis_dir)
+        return QGISConfig(*found) if found else None
     candidates = [
         (qgis_dir / "bin/qgis_process-qgis-ltr.bat", qgis_dir / "bin/python-qgis-ltr.bat"),
         (qgis_dir / "bin/qgis_process-qgis.bat", qgis_dir / "bin/python-qgis.bat"),

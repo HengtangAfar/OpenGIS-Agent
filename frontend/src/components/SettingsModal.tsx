@@ -171,7 +171,7 @@ function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
             <input
               value={qgisDir}
               onChange={(e) => setQgisDir(e.target.value)}
-              placeholder="例如 E:/exe/qgis（留空仅使用内置开源空间栈）"
+              placeholder="例如 /Applications/QGIS.app 或 E:/exe/qgis（留空仅使用内置开源空间栈）"
               className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono"
             />
             {env?.detected_qgis_dirs && env.detected_qgis_dirs.length > 0 && (
