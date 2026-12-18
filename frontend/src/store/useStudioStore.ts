@@ -9,6 +9,7 @@ import {
 } from "../utils/layerOrder";
 import type {
   BasemapKind,
+  BasemapConfig,
   CheckpointRequest,
   EnvInfo,
   ExecutionPolicy,
@@ -35,6 +36,8 @@ const RAMP_PALETTES = ["#eff6ff", "#93c5fd", "#3b82f6", "#1d4ed8", "#1e3a8a"];
 
 const layerLoadSeq = new Map<string, number>();
 const pathLoadSeq = new Map<string, number>();
+
+export type SettingsStep = 0 | 1 | 2;
 
 interface StudioState {
   ready: boolean;
@@ -68,6 +71,10 @@ interface StudioState {
   chatDraft: string;
   mapTool: MapToolMode;
   basemap: BasemapKind;
+  basemapLabels: boolean;
+  hillshadeOverlay: boolean;
+  terrainEnabled: boolean;
+  basemapConfig: BasemapConfig;
   fitBoundsSeq: number;
   fitBoundsTarget: [number, number, number, number] | null;
   identifyPopup: IdentifyResult | null;
@@ -82,6 +89,7 @@ interface StudioState {
   attrLayerPath: string | null;
   selectedExecId: string | null;
   settingsOpen: boolean;
+  settingsInitialStep: SettingsStep;
   toast: string | null;
 
   bootstrap: () => Promise<void>;
@@ -130,6 +138,9 @@ interface StudioState {
   setChatDraft: (text: string) => void;
   setMapTool: (tool: MapToolMode) => void;
   setBasemap: (bm: BasemapKind) => void;
+  setTerrainEnabled: (enabled: boolean) => void;
+  setBasemapLabels: (visible: boolean) => Promise<void>;
+  setHillshadeOverlay: (visible: boolean) => Promise<void>;
   setIdentifyPopup: (popup: IdentifyResult | null) => void;
   setSelectedFids: (fids: number[]) => void;
   setDrawnAoi: (bbox: [number, number, number, number] | null, geojson?: Record<string, any> | null) => void;
@@ -139,7 +150,7 @@ interface StudioState {
   setExecutionPolicy: (policy: ExecutionPolicy) => void;
   setAttrLayerPath: (path: string | null) => void;
   setSelectedExecId: (id: string | null) => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, initialStep?: SettingsStep) => void;
   setToast: (msg: string | null) => void;
   sendMessage: (text: string) => Promise<void>;
   replyCheckpoint: (text: string, optionId?: string) => Promise<void>;
@@ -149,6 +160,24 @@ interface StudioState {
 }
 
 let activeEventSource: EventSource | null = null;
+let basemapLabelsSaveQueue: Promise<void> = Promise.resolve();
+let pendingBasemapLabelsSaves = 0;
+let basemapLabelsRevision = 0;
+let savedBasemapLabels = true;
+let pendingHillshadeSaves = 0;
+let hillshadeRevision = 0;
+let savedHillshadeOverlay = false;
+
+export function waitForBasemapLabelsSave(): Promise<void> {
+  return basemapLabelsSaveQueue;
+}
+
+function getBasemapConfig(env: EnvInfo): BasemapConfig {
+  return {
+    carto_api_key: env.preferences?.carto_api_key ?? "",
+    tianditu_token: env.preferences?.tianditu_token ?? "",
+  };
+}
 
 function openEventStream(sessionId: string) {
   if (activeEventSource) {
@@ -292,6 +321,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   chatDraft: "",
   mapTool: "pan",
   basemap: "offline",
+  basemapLabels: true,
+  hillshadeOverlay: false,
+  terrainEnabled: false,
+  basemapConfig: { carto_api_key: "", tianditu_token: "" },
   fitBoundsSeq: 0,
   fitBoundsTarget: null,
   identifyPopup: null,
@@ -306,6 +339,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   attrLayerPath: null,
   selectedExecId: null,
   settingsOpen: false,
+  settingsInitialStep: 0,
   toast: null,
 
   bootstrap: async () => {
@@ -317,6 +351,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         const created = await api.createSession();
         sid = created.session_id;
       }
+      savedBasemapLabels = env.preferences?.basemap_labels ?? true;
+      savedHillshadeOverlay = env.preferences?.hillshade_overlay ?? false;
       set({
         ready: true,
         initError: null,
@@ -325,7 +361,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         projectDir: env.project_dir,
         sessions: sessRes.sessions,
         settingsOpen: !env.preferences,
+        settingsInitialStep: 0,
         basemap: env.preferences?.basemap ?? "offline",
+        basemapLabels: savedBasemapLabels,
+        hillshadeOverlay: savedHillshadeOverlay,
+        basemapConfig: getBasemapConfig(env),
         executionPolicy: env.preferences?.execution_policy ?? "auto",
       });
       await get().selectSession(sid);
@@ -342,12 +382,17 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       api.listSessions(),
       api.getEnv(),
     ]);
+    if (!pendingBasemapLabelsSaves) savedBasemapLabels = env.preferences?.basemap_labels ?? true;
+    if (!pendingHillshadeSaves) savedHillshadeOverlay = env.preferences?.hillshade_overlay ?? false;
     set({
       projectDir: filesRes.project_dir,
       files: filesRes.items,
       attachedFiles: filesRes.attached || [],
       sessions: sessRes.sessions,
       env,
+      basemapConfig: getBasemapConfig(env),
+      ...(!pendingBasemapLabelsSaves ? { basemapLabels: savedBasemapLabels } : {}),
+      ...(!pendingHillshadeSaves ? { hillshadeOverlay: savedHillshadeOverlay } : {}),
     });
   },
 
@@ -851,7 +896,53 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setPickerOpen: (pickerOpen) => set({ pickerOpen }),
   setChatDraft: (chatDraft) => set({ chatDraft }),
   setMapTool: (mapTool) => set({ mapTool }),
-  setBasemap: (basemap) => set({ basemap }),
+  setBasemap: (basemap) => set(basemap === "offline" ? { basemap, terrainEnabled: false } : { basemap }),
+  setTerrainEnabled: (enabled) => set({ terrainEnabled: enabled && get().basemap !== "offline" }),
+  setBasemapLabels: (basemapLabels) => {
+    const revision = ++basemapLabelsRevision;
+    pendingBasemapLabelsSaves++;
+    set({ basemapLabels });
+    basemapLabelsSaveQueue = basemapLabelsSaveQueue.then(async () => {
+      try {
+        const preferences = await api.saveBasemapLabels(basemapLabels);
+        savedBasemapLabels = basemapLabels;
+        set((s) => ({
+          env: s.env ? { ...s.env, preferences: { ...(s.env.preferences ?? preferences), basemap_labels: basemapLabels } } : null,
+        }));
+      } catch (error) {
+        if (revision === basemapLabelsRevision) {
+          set({
+            basemapLabels: savedBasemapLabels,
+            toast: error instanceof Error ? error.message : "保存底图注记设置失败",
+          });
+        }
+      } finally {
+        pendingBasemapLabelsSaves--;
+      }
+    });
+    return basemapLabelsSaveQueue;
+  },
+  setHillshadeOverlay: (hillshadeOverlay) => {
+    const revision = ++hillshadeRevision;
+    pendingHillshadeSaves++;
+    set({ hillshadeOverlay });
+    basemapLabelsSaveQueue = basemapLabelsSaveQueue.then(async () => {
+      try {
+        const preferences = await api.saveHillshadeOverlay(hillshadeOverlay);
+        savedHillshadeOverlay = hillshadeOverlay;
+        set((s) => ({
+          env: s.env ? { ...s.env, preferences: { ...(s.env.preferences ?? preferences), hillshade_overlay: hillshadeOverlay } } : null,
+        }));
+      } catch (error) {
+        if (revision === hillshadeRevision) {
+          set({ hillshadeOverlay: savedHillshadeOverlay, toast: error instanceof Error ? error.message : "保存山体阴影设置失败" });
+        }
+      } finally {
+        pendingHillshadeSaves--;
+      }
+    });
+    return basemapLabelsSaveQueue;
+  },
   setIdentifyPopup: (identifyPopup) => set({ identifyPopup }),
   setSelectedFids: (selectedFids) => set({ selectedFids }),
   setDrawnAoi: (drawnBboxWgs84, drawnGeometryGeojson = null) => set({ drawnBboxWgs84, drawnGeometryGeojson }),
@@ -861,7 +952,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   setExecutionPolicy: (executionPolicy) => set({ executionPolicy }),
   setAttrLayerPath: (attrLayerPath) => set({ attrLayerPath }),
   setSelectedExecId: (selectedExecId) => set({ selectedExecId }),
-  setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+  setSettingsOpen: (settingsOpen, settingsInitialStep = 0) => set({ settingsOpen, settingsInitialStep }),
   setToast: (toast) => set({ toast }),
 
   buildWorkspaceContext: () => {

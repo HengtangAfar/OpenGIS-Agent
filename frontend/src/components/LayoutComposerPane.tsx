@@ -1,9 +1,15 @@
 import { useState } from "react";
 import { Send } from "lucide-react";
 import { useStudioStore } from "../store/useStudioStore";
+import { BASEMAP_OPTIONS } from "../types/studio";
+import { missingBasemapProvider } from "../utils/basemap";
 
 export function LayoutComposerPane() {
-  const { layers, selectedLayerPaths, sendMessage, setRightPaneTab, busy } = useStudioStore();
+  const { layers, selectedLayerPaths, sendMessage, setRightPaneTab, busy, basemap, basemapLabels, hillshadeOverlay, basemapConfig } = useStudioStore();
+  const [includeBasemap, setIncludeBasemap] = useState(false);
+  const missingProvider = missingBasemapProvider(basemap, basemapConfig);
+  const basemapLabel = BASEMAP_OPTIONS.find(([id]) => id === basemap)?.[1] ?? basemap;
+  const availableBasemap = !missingProvider && (basemap !== "offline" || hillshadeOverlay);
   const [skeleton, setSkeleton] = useState("study_area");
   const [palette, setPalette] = useState("pub_dem_terrain");
   const [northStyle, setNorthStyle] = useState("compass_star");
@@ -28,6 +34,10 @@ export function LayoutComposerPane() {
       `- 指北针/比例尺：${northStyle} + ${scaleStyle}`,
       `- 注记语言：${lang}`,
       title.trim() ? `- 标题：${title.trim()}` : null,
+      includeBasemap && availableBasemap
+        ? `- 将当前底图纳入主图框底层。设置主图框范围和 CRS 后调用 add_tile_basemap(ax, crs, basemap="${basemap}", labels=${basemapLabels ? "True" : "False"}, hillshade=${hillshadeOverlay ? "True" : "False"})，密钥从工作台设置读取。保留上层矢量和文字可编辑。`
+        : null,
+      includeBasemap && !availableBasemap ? "- 当前底图不可用，跳过在线底图。" : null,
       targetLayers.length ? `- 优先使用当前图层：${targetLayers.join(", ")}` : null,
       `完成后导出 PNG 与 SVG，并确保 layout_diagnostics 告警清零。`,
     ].filter(Boolean);
@@ -93,6 +103,19 @@ export function LayoutComposerPane() {
           placeholder="留空则按数据自动命名"
           className="w-full h-7 px-2 rounded border border-[#d8e0dc] bg-white focus:outline-none focus:border-[#0f766e]"
         />
+      </div>
+
+      <div className="space-y-1">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={includeBasemap} onChange={(e) => setIncludeBasemap(e.target.checked)} />
+          将当前底图纳入成图地图框
+        </label>
+        {includeBasemap && <div className="pl-5 text-slate-600">
+          <p>当前底图 · {basemapLabel} · 注记{basemapLabels ? "开启" : "关闭"} · 山体阴影{hillshadeOverlay ? "开启" : "关闭"}</p>
+          {!availableBasemap && <p role="status" className="text-amber-700">
+            {missingProvider ? `缺少 ${missingProvider} 密钥，将跳过在线底图。` : "当前为离线底图，将跳过在线底图。"}
+          </p>}
+        </div>}
       </div>
 
       <button

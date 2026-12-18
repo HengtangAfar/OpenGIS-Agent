@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "tsc --noEmit && vite build",
+    "test:basemap": "node --test tests/basemap.test.mjs",
     "build:sync": "tsc --noEmit && vite build && node scripts/sync-static.mjs"
   },
   "dependencies": {

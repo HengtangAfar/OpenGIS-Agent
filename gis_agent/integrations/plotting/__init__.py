@@ -47,6 +47,7 @@ from gis_agent.integrations.plotting.recipes import (
     label_context_polygons,
 )
 from gis_agent.integrations.plotting.runtime import MapPanel, configure_plotting, export_figure
+from gis_agent.integrations.plotting.tile_basemap import add_tile_basemap
 from gis_agent.integrations.plotting.world import load_world_context_basemap
 
 __all__ = [
@@ -72,6 +73,7 @@ __all__ = [
     "add_scalebar_and_north",
     "add_size_legend",
     "add_smooth_contours",
+    "add_tile_basemap",
     "add_zoom_connectors",
     "apply_publication_theme",
     "attach_marginal_profiles",

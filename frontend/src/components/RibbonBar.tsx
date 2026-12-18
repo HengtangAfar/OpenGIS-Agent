@@ -11,7 +11,8 @@ import {
 } from "lucide-react";
 import { api } from "../api/client";
 import { useStudioStore } from "../store/useStudioStore";
-import type { BasemapKind, MapToolMode } from "../types/studio";
+import type { MapToolMode } from "../types/studio";
+import { BasemapPicker } from "./BasemapPicker";
 
 const MAP_TOOLS: Array<{ id: MapToolMode; icon: any; label: string }> = [
   { id: "pan", icon: Hand, label: "漫游" },
@@ -29,13 +30,11 @@ export function RibbonBar() {
     figures,
     activeTab,
     mapTool,
-    basemap,
     leftPaneOpen,
     pickerOpen,
     attachAndAddLayer,
     setActiveTab,
     setMapTool,
-    setBasemap,
     setLeftPaneOpen,
     setPickerOpen,
     setAttrLayerPath,
@@ -124,17 +123,7 @@ export function RibbonBar() {
 
         <span className="swiss-sep-v mx-1.5" aria-hidden="true" />
 
-        <select
-          aria-label="底图"
-          value={basemap}
-          onChange={(e) => setBasemap(e.target.value as BasemapKind)}
-          className="strip-select"
-        >
-          <option value="offline">底图 · 浅灰</option>
-          <option value="positron">底图 · Carto 浅色</option>
-          <option value="dark">底图 · Carto 深色</option>
-          <option value="osm">底图 · OSM</option>
-        </select>
+        <BasemapPicker />
       </div>
 
       <nav className="strip-tabs" aria-label="主视口切换">

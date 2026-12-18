@@ -11,7 +11,7 @@ import secrets
 import sys
 from threading import Thread
 import time
-from typing import Any
+from typing import Any, Literal
 import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -51,6 +51,18 @@ class CredentialsReq(BaseModel):
 
 class QgisConfigReq(BaseModel):
     qgis_dir: str | None = None
+
+
+class BasemapLabelsReq(BaseModel):
+    basemap_labels: bool
+
+
+class HillshadeOverlayReq(BaseModel):
+    hillshade_overlay: bool
+
+
+class BasemapApplicationReq(BaseModel):
+    provider: Literal["carto", "tianditu"]
 
 
 class CreateSessionReq(BaseModel):
@@ -207,9 +219,31 @@ def create_app(
     def list_workspace_files(dir: str | None = None, session_id: str | None = None) -> dict[str, Any]:
         return _guard_http(lambda: workspace.list_files(dir, session_id=session_id))
 
+    @app.get("/api/settings/preferences")
+    def get_preferences() -> dict[str, Any] | None:
+        return workspace.preferences()
+
     @app.put("/api/settings/preferences")
-    def save_preferences(req: StudioPreferences) -> dict[str, str]:
+    def save_preferences(req: StudioPreferences) -> dict[str, Any]:
         return workspace.save_preferences(req)
+
+    @app.patch("/api/settings/preferences/basemap-labels")
+    def save_basemap_labels(req: BasemapLabelsReq) -> dict[str, Any]:
+        return workspace.save_basemap_labels(req.basemap_labels)
+
+    @app.patch("/api/settings/preferences/hillshade-overlay")
+    def save_hillshade_overlay(req: HillshadeOverlayReq) -> dict[str, Any]:
+        return workspace.save_hillshade_overlay(req.hillshade_overlay)
+
+    @app.post("/api/basemap/application")
+    def open_basemap_application(req: BasemapApplicationReq) -> dict[str, bool]:
+        url = {
+            "carto": "https://carto.com/basemaps/apikey/",
+            "tianditu": "http://lbs.tianditu.gov.cn/",
+        }[req.provider]
+        if not webbrowser.open_new_tab(url):
+            raise HTTPException(status_code=503, detail="无法打开系统浏览器。")
+        return {"ok": True}
 
     @app.get("/api/settings/credentials")
     def get_credentials() -> dict[str, Any]:

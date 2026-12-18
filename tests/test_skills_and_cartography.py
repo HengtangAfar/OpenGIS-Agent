@@ -797,7 +797,8 @@ def test_v905_cartographic_primitives_and_layout_diagnostics(tmp_path: Path, mon
     if not simulate_tier_a:
         serif_cfg = configure_plotting(font_style="serif", svg_editable_text=True)
         assert serif_cfg["font_style"] == "serif"
-        assert any("Times New Roman" in fam or "SimSun" in fam for fam in serif_cfg["families"]) or not serif_cfg["fonts"]
+        assert any("Source Serif" in fam or "Times New Roman" in fam or "SimSun" in fam
+                   for fam in serif_cfg["families"]) or not serif_cfg["fonts"]
         configure_plotting(font_style="sans", svg_editable_text=True)
         apply_publication_theme("editorial_warm", font_scale=1.0)
 
