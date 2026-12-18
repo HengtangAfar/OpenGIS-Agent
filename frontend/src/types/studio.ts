@@ -7,9 +7,9 @@ export type BasemapKind = "offline" | "osm" | "positron" | "dark" | "voyager" | 
 export const BASEMAP_GROUPS: ReadonlyArray<{
   label: string; options: ReadonlyArray<readonly [BasemapKind, string]>;
 }> = [
-  { label: "免费底图", options: [["offline", "离线空白"], ["osm", "OpenStreetMap 街道"]] },
+  { label: "基础", options: [["offline", "空白"], ["osm", "OSM 街道"]] },
+  { label: "Esri", options: [["esri_street", "街道"], ["esri_imagery", "影像"], ["esri_topo", "地形图"]] },
   { label: "CARTO", options: [["positron", "浅色 Positron"], ["dark", "深色 Dark"], ["voyager", "彩色 Voyager"]] },
-  { label: "Esri / ArcGIS Online", options: [["esri_street", "街道"], ["esri_imagery", "影像"], ["esri_topo", "地形图"]] },
   { label: "天地图", options: [["tianditu_vec", "矢量"], ["tianditu_img", "影像"], ["tianditu_ter", "地形晕渲"]] },
 ];
 export const BASEMAP_OPTIONS = BASEMAP_GROUPS.flatMap((group) => group.options);
