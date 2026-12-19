@@ -4,6 +4,15 @@
 
 **简体中文** | [English](README.en.md) | [路线图与贡献指南](CONTRIBUTION_AND_NEXT_STEPS.md)
 
+<p>
+  <a href="https://github.com/zhishimian/OpenGIS-Agent/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Windows%20(x64%20.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
+  </a>
+  <a href="https://github.com/zhishimian/OpenGIS-Agent/releases/latest">
+    <img src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon%20.dmg)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" />
+  </a>
+</p>
+
 ---
 
 ## 核心能力
@@ -18,7 +27,7 @@
 
 | 交付形态 | 适用场景 | 获取与接入位置 |
 | :--- | :--- | :--- |
-| **独立桌面客户端（Windows）** | 零环境配置，图形化地图工作台直接交互 | [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases)（`setup.exe` / `portable.zip`） |
+| **独立桌面客户端（Windows / macOS）** | 零环境配置，图形化地图工作台直接交互 | [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases/latest)（`setup.exe` / `portable.zip` / `arm64.dmg`） |
 | **QGIS 桌面插件** | 在 QGIS 界面内联动图层树、画布范围与 Agent | [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases)（`opengis_agent_qgis_plugin_*.zip`） |
 | **主流 Code Agent 插件** | 在 Claude Code、Codex CLI、DeepSeek Harness (`dsh`) 中调用完整 MCP + Skills | `plugins/claude-code` / `plugins/codex` / `plugins/dsh` |
 | **独立 GIS Skills 技能包** | 仅安装 9 个开放标准 `SKILL.md` 领域技能（零 MCP 依赖，任意 Agent 通用） | [gis_agent/skills](gis_agent/skills) |
@@ -33,7 +42,11 @@
 
 ### 1. 独立桌面端与 QGIS 插件（免写代码）
 
-- **Windows 桌面客户端**：前往 [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases) 下载 `OpenGIS-Studio-9.2.2-x64-setup.exe`（安装版）或 `OpenGIS-Studio-9.2.2-x64-portable.zip`（解压即用），内置独立 Python 3.12 空间计算环境；首次打开在右上角 **设置** 填入 API Key 即可拖入 `.shp / .gpkg / .geojson / .tif` 使用。
+- **Windows 桌面客户端**：前往 [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases/latest) 下载 `*-x64-setup.exe`（安装版）或便携版，内置独立 Python 3.12 空间计算环境；首次打开在右上角 **设置** 填入 API Key 即可拖入 `.shp / .gpkg / .geojson / .tif` 使用。
+- **macOS 桌面客户端（Apple Silicon）**：前往 [GitHub Releases](https://github.com/zhishimian/OpenGIS-Agent/releases/latest) 下载 `*-arm64.dmg`，拖入「应用程序（Applications）」即可使用。首次打开若提示“已损坏”或“无法验证开发者”，在终端执行一次后重新打开：
+  ```bash
+  xattr -cr "/Applications/OpenGIS Studio.app"
+  ```
 - **QGIS 桌面插件**：下载同页面下的 `opengis_agent_qgis_plugin_v9.2.2.zip`，打开 QGIS 菜单 **插件 → 管理并安装插件 → 从 ZIP 安装** 选择该压缩包启用，即可在侧边栏联动当前工程图层与画布范围（需本地已启动 OpenGIS Studio 或 `opengis server`）。
 
 ### 2. 源码安装与 CLI / 网页工作台（Windows / macOS / Linux）

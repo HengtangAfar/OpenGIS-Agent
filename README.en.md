@@ -4,13 +4,22 @@
 
 **A Verifiable Geospatial Coding, Publication-Grade Cartography & Human-in-the-Loop Visual Agent**
 
-[![Version](https://img.shields.io/badge/version-v9.1.0-1c60a6.svg)](pyproject.toml)
+[[https://img.shields.io/github/v/release/zhishimian/OpenGIS-Agent?color=1c60a6]](https://github.com/zhishimian/OpenGIS-Agent/releases/latest)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776ab.svg)](pyproject.toml)
 [![QGIS & GeoPandas](https://img.shields.io/badge/backends-GeoPandas%20%7C%20Rasterio%20%7C%20PyQGIS-589632.svg)](gis_agent/skills/gis-data-io-and-staging/SKILL.md)
 [![Studio Desktop](https://img.shields.io/badge/Studio-React%20%2B%20MapLibre%20%2B%20Tauri-0ea5e9.svg)](CONTRIBUTION_AND_NEXT_STEPS.md)
 [![MCP Ready](https://img.shields.io/badge/MCP-STDIO%20Server-0d585f.svg)](gis_agent/adapters/harness_mcp.py)
 
 [简体中文](README.md) | **English**
+
+<p>
+  <a href="https://github.com/zhishimian/OpenGIS-Agent/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Windows%20(x64%20.exe)-0078D6?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
+  </a>
+  <a href="https://github.com/zhishimian/OpenGIS-Agent/releases/latest">
+    <img src="https://img.shields.io/badge/Download-macOS%20(Apple%20Silicon%20.dmg)-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS" />
+  </a>
+</p>
 
 [Cartography Showcase](#-cartography-showcase) • [Architecture](#-architecture) • [Quickstart & Setup](#-quickstart--setup) • [Roadmap & Contributing (中文详版)](CONTRIBUTION_AND_NEXT_STEPS.md)
 
@@ -52,7 +61,6 @@ Install Git, [uv](https://docs.astral.sh/uv/getting-started/installation/), and 
 ```powershell
 git clone https://github.com/zhishimian/OpenGIS-Agent.git
 cd OpenGIS-Agent
-git checkout feature/v9.1-studio
 
 # 1) Sync Python core, CLI, standalone geospatial stack, and Studio server dependencies
 uv sync --extra cli --extra geo --extra studio --extra dev
@@ -69,7 +77,7 @@ Launch in any of the 4 modes:
 | **① Local Visual Workbench (`opengis studio`)** | `uv run --no-sync opengis studio --folder "path/to/data"` | Full two-pane browser workbench (MapLibre canvas, Identify, AOI/FID context chips, plan approval, figure red-box annotations) |
 | **② Interactive CLI Terminal (`opengis`)** | `uv run --no-sync opengis --folder "path/to/data"` | Lightweight terminal chat, session management, and batch workflows |
 | **③ STDIO MCP Server (`gis-agent-mcp`)** | `uv run --no-sync gis-agent-mcp --project "path/to/data"` | Mount Ring 1 tools & Skills in Claude Code / Codex / Cursor / Antigravity |
-| **④ Build Standalone Desktop Installer (`.exe` / `.zip`)** | `pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_desktop.ps1` | Locally build `OpenGIS-Studio-9.1.0-x64-setup.exe` and portable `.zip` (requires Rust `1.90+`) |
+| **④ Build Standalone Desktop Installer (`.exe` / `.dmg`)** | Windows: `pwsh -NoProfile -ExecutionPolicy Bypass -File .\scripts\build_desktop.ps1`<br>macOS: `bash scripts/build_desktop_mac.sh` | Locally build Windows `.exe` or macOS Apple Silicon `.dmg` installer (requires Rust `1.90+`) |
 
 > **Note on Binary Artifacts**: The packaged `.exe` installer (`~164 MB`) and portable `.zip` (`~258 MB`) embed a complete standalone Python 3.12 spatial runtime and are gitignored (`dist/`) to keep the repository lightweight. During active development, build them locally via `scripts/build_desktop.ps1` or run `opengis studio` directly.
 
