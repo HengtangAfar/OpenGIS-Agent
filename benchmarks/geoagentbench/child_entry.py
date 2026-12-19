@@ -9,8 +9,11 @@ from pathlib import Path
 WORK = Path(os.environ['GAB_WORK']).resolve()
 PROJECT = Path(os.environ['GAB_PROJECT']).resolve()
 EXTRA = Path(os.environ['GAB_EXTRA']).resolve()
+APPDATA = Path(os.environ.get('APPDATA', Path.home() / 'Library/Application Support'))
 READ = [WORK, PROJECT / 'gis_agent', Path('E:/exe/qgis'), Path(sys.base_prefix), Path(sys.prefix), Path(sys.exec_prefix), EXTRA,
-        Path(os.environ['APPDATA']) / 'Python', Path(os.environ['APPDATA']) / 'QGIS', Path('C:/Windows')]
+        APPDATA / 'Python', APPDATA / 'QGIS', Path('C:/Windows')]
+if sys.platform == 'darwin':
+    READ.extend((Path('/System/Library/Fonts'), Path('/Library/Fonts'), Path.home() / 'Library/Fonts'))
 for _item in os.environ.get('GAB_READ_EXTRA', '').split(';'):
     if _item.strip():
         READ.append(Path(_item.strip()).resolve())

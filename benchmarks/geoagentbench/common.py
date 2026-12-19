@@ -4,13 +4,15 @@ import hashlib
 import json
 import os
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 PROJECT = Path(__file__).resolve().parents[2]
 MATERIALS = PROJECT / 'outputs/benchmark_materials_20261109'
 SOURCE = PROJECT / 'timu暂存/gis-benchmarks/GABench'
-HOST = PROJECT / '.venv/Scripts/python.exe' if (PROJECT / '.venv/Scripts/python.exe').is_file() else Path('D:/ac/envs/gis-agent/python.exe')
+_HOST_CANDIDATE = PROJECT / ('.venv/Scripts/python.exe' if os.name == 'nt' else '.venv/bin/python')
+HOST = _HOST_CANDIDATE if _HOST_CANDIDATE.is_file() else Path(sys.executable)
 TZ = timezone(timedelta(hours=8))
 
 

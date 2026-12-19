@@ -12,6 +12,7 @@ export function SettingsModal() {
 }
 
 function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
+  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
   const { setSettingsOpen, refreshWorkspace, setToast, isTauri, setBasemap, setExecutionPolicy } = useStudioStore();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -171,7 +172,9 @@ function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
             <input
               value={qgisDir}
               onChange={(e) => setQgisDir(e.target.value)}
-              placeholder="例如 E:/exe/qgis（留空仅使用内置开源空间栈）"
+              placeholder={isMac
+                ? "例如 /Applications/QGIS.app（留空仅使用内置开源空间栈）"
+                : "例如 E:/exe/qgis（留空仅使用内置开源空间栈）"}
               className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono"
             />
             {env?.detected_qgis_dirs && env.detected_qgis_dirs.length > 0 && (
