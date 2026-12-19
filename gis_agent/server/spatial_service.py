@@ -6,11 +6,12 @@ import hashlib
 import io
 import math
 from pathlib import Path
-from threading import RLock
+from threading import Lock, RLock
 from typing import Any
 
 from gis_agent.runtime.inspect_fast import _clean_scalar, _inspect_raster_rasterio, _inspect_vector_pyogrio
 
+RASTER_DATA_CACHE_MAX_BYTES = 64 * 1024 * 1024
 RASTER_CACHE_MAX_BYTES = 64 * 1024 * 1024
 
 
@@ -261,29 +262,61 @@ class SpatialService:
 
     def __init__(self) -> None:
         self._lock = RLock()
+        self._inflight: dict[str, Lock] = {}
+        self._raster_data_cache: OrderedDict[str, tuple[int, dict[str, Any]]] = OrderedDict()
+        self._raster_data_cache_bytes = 0
         self._raster_cache: OrderedDict[str, tuple[int, dict[str, Any]]] = OrderedDict()
         self._raster_cache_bytes = 0
 
-    def _cache_get(self, key: str) -> dict[str, Any] | None:
+    def _lru_get(self, cache: OrderedDict[str, tuple[int, dict[str, Any]]], key: str) -> dict[str, Any] | None:
         with self._lock:
-            entry = self._raster_cache.get(key)
+            entry = cache.get(key)
             if entry is None:
                 return None
-            self._raster_cache.move_to_end(key)
+            cache.move_to_end(key)
             return entry[1]
 
-    def _cache_put(self, key: str, size_bytes: int, value: dict[str, Any]) -> None:
-        if size_bytes > RASTER_CACHE_MAX_BYTES:
+    def _lru_put(
+        self,
+        cache: OrderedDict[str, tuple[int, dict[str, Any]]],
+        bytes_attr: str,
+        max_bytes: int,
+        key: str,
+        size_bytes: int,
+        value: dict[str, Any],
+    ) -> None:
+        if size_bytes > max_bytes:
             return
         with self._lock:
-            if key in self._raster_cache:
-                old_sz, _ = self._raster_cache.pop(key)
-                self._raster_cache_bytes -= old_sz
-            while self._raster_cache and (self._raster_cache_bytes + size_bytes > RASTER_CACHE_MAX_BYTES):
-                _, (ev_sz, _) = self._raster_cache.popitem(last=False)
-                self._raster_cache_bytes -= ev_sz
-            self._raster_cache[key] = (size_bytes, value)
-            self._raster_cache_bytes += size_bytes
+            current_bytes = getattr(self, bytes_attr)
+            if key in cache:
+                old_sz, _ = cache.pop(key)
+                current_bytes -= old_sz
+            while cache and (current_bytes + size_bytes > max_bytes):
+                _, (ev_sz, _) = cache.popitem(last=False)
+                current_bytes -= ev_sz
+            cache[key] = (size_bytes, value)
+            setattr(self, bytes_attr, current_bytes + size_bytes)
+
+    def _data_cache_get(self, key: str) -> dict[str, Any] | None:
+        return self._lru_get(self._raster_data_cache, key)
+
+    def _data_cache_put(self, key: str, size_bytes: int, value: dict[str, Any]) -> None:
+        self._lru_put(self._raster_data_cache, "_raster_data_cache_bytes", RASTER_DATA_CACHE_MAX_BYTES, key, size_bytes, value)
+
+    def _cache_get(self, key: str) -> dict[str, Any] | None:
+        return self._lru_get(self._raster_cache, key)
+
+    def _cache_put(self, key: str, size_bytes: int, value: dict[str, Any]) -> None:
+        self._lru_put(self._raster_cache, "_raster_cache_bytes", RASTER_CACHE_MAX_BYTES, key, size_bytes, value)
+
+    def _key_lock(self, key: str) -> Lock:
+        with self._lock:
+            lock = self._inflight.get(key)
+            if lock is None:
+                lock = Lock()
+                self._inflight[key] = lock
+            return lock
 
     def get_layer_meta(self, authorized_uri: str) -> dict[str, Any]:
         file_path, _layer = _split_uri(authorized_uri)
@@ -457,6 +490,228 @@ class SpatialService:
         }
         return geojson_obj
 
+    def _load_raster_preview_data(
+        self,
+        authorized_uri: str,
+        *,
+        bbox: tuple[float, float, float, float] | None,
+        max_w: int,
+        max_h: int,
+        band: int,
+    ) -> dict[str, Any]:
+        import numpy as np
+        import rasterio
+        from rasterio.enums import Resampling
+        from rasterio.transform import Affine
+        from rasterio.transform import from_bounds as transform_from_bounds
+        from rasterio.warp import reproject, transform_bounds
+        from rasterio.windows import Window
+        from rasterio.windows import bounds as window_bounds
+        from rasterio.windows import from_bounds as window_from_bounds
+
+        with rasterio.open(authorized_uri) as src:
+            band_count = int(src.count)
+            is_rgb = band == 0 and band_count >= 3
+            is_wgs84 = src.crs is None
+            if not is_wgs84:
+                try:
+                    is_wgs84 = src.crs.to_epsg() == 4326
+                except Exception:
+                    is_wgs84 = False
+
+            full_win = Window(0, 0, src.width, src.height)
+
+            if is_wgs84:
+                ds_bounds = tuple(float(v) for v in src.bounds)
+                if bbox is not None:
+                    req_w = max(bbox[0], ds_bounds[0])
+                    req_s = max(bbox[1], ds_bounds[1])
+                    req_e = min(bbox[2], ds_bounds[2])
+                    req_n = min(bbox[3], ds_bounds[3])
+                    if req_w >= req_e or req_s >= req_n:
+                        return {
+                            "mode": "empty",
+                            "arr": None,
+                            "valid": None,
+                            "bounds_wgs84": [round(v, 6) for v in ds_bounds],
+                            "band_count": band_count,
+                        }
+                    win = window_from_bounds(req_w, req_s, req_e, req_n, src.transform)
+                else:
+                    win = full_win
+
+                win = win.round_offsets(op="floor").round_lengths(op="ceil")
+                try:
+                    win = win.intersection(full_win)
+                except Exception:
+                    return {
+                        "mode": "empty",
+                        "arr": None,
+                        "valid": None,
+                        "bounds_wgs84": [round(v, 6) for v in ds_bounds],
+                        "band_count": band_count,
+                    }
+                win_w = max(1, int(win.width))
+                win_h = max(1, int(win.height))
+                exact_bounds = [round(float(v), 6) for v in window_bounds(win, src.transform)]
+                scale = min(max_w / win_w, max_h / win_h, 1.0)
+                out_w = max(2, int(round(win_w * scale)))
+                out_h = max(2, int(round(win_h * scale)))
+
+                if is_rgb:
+                    raw = src.read(
+                        [1, 2, 3],
+                        window=win,
+                        out_shape=(3, out_h, out_w),
+                        masked=True,
+                        resampling=Resampling.nearest,
+                    )
+                    arr = np.asarray(raw.data, dtype=np.float32)
+                    mask = np.any(np.ma.getmaskarray(raw) | ~np.isfinite(arr), axis=0)
+                    return {
+                        "mode": "rgb",
+                        "arr": arr,
+                        "valid": ~mask,
+                        "bounds_wgs84": exact_bounds,
+                        "band_count": band_count,
+                    }
+
+                b_idx = max(1, min(int(band), band_count))
+                raw = src.read(
+                    b_idx,
+                    window=win,
+                    out_shape=(out_h, out_w),
+                    masked=True,
+                    resampling=Resampling.nearest,
+                )
+                arr = np.asarray(raw.data, dtype=np.float32)
+                mask = np.ma.getmaskarray(raw) | ~np.isfinite(arr)
+                return {
+                    "mode": "single",
+                    "arr": arr,
+                    "valid": ~mask,
+                    "bounds_wgs84": exact_bounds,
+                    "band_count": band_count,
+                }
+
+            # Projected / non-EPSG:4326 CRS: downsample directly from src first, then reproject in memory.
+            src_bounds_wgs84 = tuple(float(v) for v in transform_bounds(src.crs, "EPSG:4326", *src.bounds, densify_pts=21))
+            if bbox is not None:
+                req_w = max(bbox[0], src_bounds_wgs84[0])
+                req_s = max(bbox[1], src_bounds_wgs84[1])
+                req_e = min(bbox[2], src_bounds_wgs84[2])
+                req_n = min(bbox[3], src_bounds_wgs84[3])
+                if req_w >= req_e or req_s >= req_n:
+                    return {
+                        "mode": "empty",
+                        "arr": None,
+                        "valid": None,
+                        "bounds_wgs84": [round(v, 6) for v in src_bounds_wgs84],
+                        "band_count": band_count,
+                    }
+                src_req = transform_bounds("EPSG:4326", src.crs, req_w, req_s, req_e, req_n, densify_pts=21)
+                src_win = window_from_bounds(*src_req, src.transform).round_offsets(op="floor").round_lengths(op="ceil")
+                try:
+                    src_win = src_win.intersection(full_win)
+                except Exception:
+                    return {
+                        "mode": "empty",
+                        "arr": None,
+                        "valid": None,
+                        "bounds_wgs84": [round(v, 6) for v in src_bounds_wgs84],
+                        "band_count": band_count,
+                    }
+                dst_w, dst_s, dst_e, dst_n = req_w, req_s, req_e, req_n
+            else:
+                src_win = full_win
+                dst_w, dst_s, dst_e, dst_n = src_bounds_wgs84
+
+            sw = max(1, int(src_win.width))
+            sh = max(1, int(src_win.height))
+            cap_w = max_w * 1.5
+            cap_h = max_h * 1.5
+            read_scale = min(cap_w / sw, cap_h / sh, 1.0)
+            read_w = max(2, int(round(sw * read_scale)))
+            read_h = max(2, int(round(sh * read_scale)))
+            sub_transform = src.window_transform(src_win) @ Affine.scale(sw / read_w, sh / read_h)
+
+            span_w = max(dst_e - dst_w, 1e-12)
+            span_h = max(dst_n - dst_s, 1e-12)
+            aspect = span_w / span_h
+            if aspect >= 1.0:
+                out_w = max(2, min(max_w, read_w))
+                out_h = max(2, min(max_h, int(round(out_w / aspect))))
+            else:
+                out_h = max(2, min(max_h, read_h))
+                out_w = max(2, min(max_w, int(round(out_h * aspect))))
+
+            dst_transform = transform_from_bounds(dst_w, dst_s, dst_e, dst_n, out_w, out_h)
+            exact_bounds = [round(float(v), 6) for v in (dst_w, dst_s, dst_e, dst_n)]
+
+            if is_rgb:
+                raw = src.read(
+                    [1, 2, 3],
+                    window=src_win,
+                    out_shape=(3, read_h, read_w),
+                    masked=True,
+                    resampling=Resampling.nearest,
+                )
+                src_arr = np.asarray(raw.data, dtype=np.float32)
+                src_mask = np.ma.getmaskarray(raw) | ~np.isfinite(src_arr)
+                src_arr = np.where(src_mask, np.nan, src_arr).astype(np.float32, copy=False)
+                dst_arr = np.full((3, out_h, out_w), np.nan, dtype=np.float32)
+                reproject(
+                    source=src_arr,
+                    destination=dst_arr,
+                    src_transform=sub_transform,
+                    src_crs=src.crs,
+                    dst_transform=dst_transform,
+                    dst_crs="EPSG:4326",
+                    resampling=Resampling.nearest,
+                    src_nodata=np.nan,
+                    dst_nodata=np.nan,
+                )
+                valid = np.all(np.isfinite(dst_arr), axis=0)
+                return {
+                    "mode": "rgb",
+                    "arr": dst_arr,
+                    "valid": valid,
+                    "bounds_wgs84": exact_bounds,
+                    "band_count": band_count,
+                }
+
+            b_idx = max(1, min(int(band), band_count))
+            raw = src.read(
+                b_idx,
+                window=src_win,
+                out_shape=(read_h, read_w),
+                masked=True,
+                resampling=Resampling.nearest,
+            )
+            src_arr = np.asarray(raw.data, dtype=np.float32)
+            src_mask = np.ma.getmaskarray(raw) | ~np.isfinite(src_arr)
+            src_arr = np.where(src_mask, np.nan, src_arr).astype(np.float32, copy=False)
+            dst_arr = np.full((out_h, out_w), np.nan, dtype=np.float32)
+            reproject(
+                source=src_arr,
+                destination=dst_arr,
+                src_transform=sub_transform,
+                src_crs=src.crs,
+                dst_transform=dst_transform,
+                dst_crs="EPSG:4326",
+                resampling=Resampling.nearest,
+                src_nodata=np.nan,
+                dst_nodata=np.nan,
+            )
+            valid = np.isfinite(dst_arr)
+            return {
+                "mode": "single",
+                "arr": dst_arr,
+                "valid": valid,
+                "bounds_wgs84": exact_bounds,
+                "band_count": band_count,
+            }
+
     def get_raster_preview(
         self,
         authorized_uri: str,
@@ -472,125 +727,134 @@ class SpatialService:
         import matplotlib
         import numpy as np
         from PIL import Image
-        import rasterio
-        from rasterio.enums import Resampling
-        from rasterio.vrt import WarpedVRT
-        from rasterio.windows import bounds as window_bounds
-        from rasterio.windows import from_bounds
 
         file_path, _ = _split_uri(authorized_uri)
         st = file_path.stat() if file_path.is_file() else None
-        sig = f"{authorized_uri}|{st.st_mtime_ns if st else 0}|{st.st_size if st else 0}|{bbox}|{width}x{height}|{band}|{colormap}|{p_low}-{p_high}"
-        cache_key = hashlib.sha256(sig.encode("utf-8")).hexdigest()
+        mtime_ns = st.st_mtime_ns if st else 0
+        size = st.st_size if st else 0
+
+        data_sig = f"{authorized_uri}|{mtime_ns}|{size}|{bbox}|{width}x{height}|{band}"
+        data_key = hashlib.sha256(data_sig.encode("utf-8")).hexdigest()
+        png_sig = f"{data_sig}|{colormap}|{p_low}-{p_high}"
+        cache_key = hashlib.sha256(png_sig.encode("utf-8")).hexdigest()
+
         if cached := self._cache_get(cache_key):
             return cached
 
-        max_w = max(64, min(int(width), 1024))
-        max_h = max(64, min(int(height), 1024))
+        with self._key_lock(cache_key):
+            if cached := self._cache_get(cache_key):
+                return cached
 
-        from contextlib import nullcontext
+            max_w = max(64, min(int(width), 1024))
+            max_h = max(64, min(int(height), 1024))
 
-        with rasterio.open(authorized_uri) as src:
-            band_count = int(src.count)
-            use_vrt = src.crs is not None
-            ds_ctx = WarpedVRT(src, crs="EPSG:4326", resampling=Resampling.bilinear) if use_vrt else nullcontext(src)
-            with ds_ctx as ds:
-                ds_bounds = tuple(float(v) for v in ds.bounds)
-                if bbox is not None:
-                    req_w = max(bbox[0], ds_bounds[0])
-                    req_s = max(bbox[1], ds_bounds[1])
-                    req_e = min(bbox[2], ds_bounds[2])
-                    req_n = min(bbox[3], ds_bounds[3])
-                    if req_w >= req_e or req_s >= req_n:
-                        blank = io.BytesIO()
-                        Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(blank, format="PNG")
-                        return {
-                            "png_bytes": blank.getvalue(),
-                            "bounds_wgs84": list(ds_bounds),
-                            "band": band,
-                            "band_count": band_count,
-                            "stats": {"min": None, "max": None, "vmin": None, "vmax": None},
-                        }
-                    win = from_bounds(req_w, req_s, req_e, req_n, ds.transform)
+            raw_entry = self._data_cache_get(data_key)
+            if raw_entry is None:
+                with self._key_lock(f"data:{data_key}"):
+                    raw_entry = self._data_cache_get(data_key)
+                    if raw_entry is None:
+                        raw_entry = self._load_raster_preview_data(
+                            authorized_uri,
+                            bbox=bbox,
+                            max_w=max_w,
+                            max_h=max_h,
+                            band=band,
+                        )
+                        if raw_entry["mode"] != "empty":
+                            arr_bytes = raw_entry["arr"].nbytes if raw_entry["arr"] is not None else 0
+                            valid_bytes = raw_entry["valid"].nbytes if raw_entry["valid"] is not None else 0
+                            self._data_cache_put(data_key, int(arr_bytes + valid_bytes), raw_entry)
+
+            mode = raw_entry["mode"]
+            exact_bounds = raw_entry["bounds_wgs84"]
+            band_count = raw_entry["band_count"]
+
+            if mode == "empty":
+                blank = io.BytesIO()
+                Image.new("RGBA", (2, 2), (0, 0, 0, 0)).save(blank, format="PNG", compress_level=1)
+                return {
+                    "png_bytes": blank.getvalue(),
+                    "bounds_wgs84": exact_bounds,
+                    "band": band,
+                    "band_count": band_count,
+                    "stats": {"min": None, "max": None, "vmin": None, "vmax": None},
+                }
+
+            arr = raw_entry["arr"]
+            valid = raw_entry["valid"]
+
+            def _percentiles(values: np.ndarray) -> tuple[float, float]:
+                if values.size > 100_000:
+                    step = max(1, values.size // 100_000)
+                    sample = values[::step]
                 else:
-                    win = rasterio.windows.Window(0, 0, ds.width, ds.height)
+                    sample = values
+                lo_v, hi_v = np.percentile(sample, [p_low, p_high])
+                return float(lo_v), float(hi_v)
 
-                win = win.round_offsets(op="floor").round_lengths(op="ceil")
-                exact_bounds = [round(float(v), 6) for v in window_bounds(win, ds.transform)]
-                win_w = max(1, int(win.width))
-                win_h = max(1, int(win.height))
-                scale = min(max_w / win_w, max_h / win_h, 1.0)
-                out_w = max(2, int(round(win_w * scale)))
-                out_h = max(2, int(round(win_h * scale)))
-
-                if band == 0 and ds.count >= 3:
-                    arr = ds.read([1, 2, 3], window=win, out_shape=(3, out_h, out_w), masked=True)
-                    rgb_u8 = np.zeros((out_h, out_w, 4), dtype=np.uint8)
-                    valid = ~np.any(np.ma.getmaskarray(arr), axis=0)
-                    for idx in range(3):
-                        ch = arr[idx].astype(np.float64)
-                        vals = ch[valid & np.isfinite(ch.data)].compressed() if hasattr(ch, "compressed") else ch.data[valid]
-                        if vals.size:
-                            lo, hi = np.percentile(vals, [p_low, p_high])
-                            if hi <= lo:
-                                hi = lo + 1.0
-                            scaled = np.clip((ch.data - lo) / (hi - lo), 0.0, 1.0) * 255.0
-                            rgb_u8[:, :, idx] = np.where(valid, scaled.astype(np.uint8), 0)
-                    rgb_u8[:, :, 3] = np.where(valid, 255, 0).astype(np.uint8)
-                    stats = {"min": None, "max": None, "vmin": None, "vmax": None, "mode": "rgb"}
-                    rgba_u8 = rgb_u8
+            if mode == "rgb":
+                out_h, out_w = valid.shape
+                rgb_u8 = np.zeros((out_h, out_w, 4), dtype=np.uint8)
+                for idx in range(3):
+                    ch = arr[idx]
+                    vals = ch[valid]
+                    if vals.size:
+                        lo, hi = _percentiles(vals)
+                        if hi <= lo:
+                            hi = lo + 1.0
+                        scaled = np.clip((ch - lo) / (hi - lo), 0.0, 1.0) * 255.0
+                        rgb_u8[:, :, idx] = np.where(valid, scaled.astype(np.uint8), 0)
+                rgb_u8[:, :, 3] = np.where(valid, 255, 0).astype(np.uint8)
+                stats = {"min": None, "max": None, "vmin": None, "vmax": None, "mode": "rgb"}
+                rgba_u8 = rgb_u8
+            else:
+                out_h, out_w = valid.shape
+                raw_vals = arr[valid]
+                if raw_vals.size == 0:
+                    rgba_u8 = np.zeros((out_h, out_w, 4), dtype=np.uint8)
+                    stats = {"min": None, "max": None, "vmin": None, "vmax": None, "mode": "single"}
                 else:
-                    b_idx = max(1, min(int(band), ds.count))
-                    arr = ds.read(b_idx, window=win, out_shape=(out_h, out_w), masked=True)
-                    mask = np.ma.getmaskarray(arr) | ~np.isfinite(arr.data)
-                    valid = ~mask
-                    raw_vals = arr.data[valid].astype(np.float64)
-                    if raw_vals.size == 0:
-                        rgba_u8 = np.zeros((out_h, out_w, 4), dtype=np.uint8)
-                        stats = {"min": None, "max": None, "vmin": None, "vmax": None, "mode": "single"}
+                    dmin = float(np.min(raw_vals))
+                    dmax = float(np.max(raw_vals))
+                    lo, hi = _percentiles(raw_vals)
+                    if not math.isfinite(hi - lo) or hi <= lo:
+                        lo, hi = dmin, dmax
+                    span = (hi - lo) if hi > lo else 1.0
+                    norm = np.clip((np.where(valid, arr, lo) - lo) / span, 0.0, 1.0)
+                    if colormap in matplotlib.colormaps:
+                        cmap = matplotlib.colormaps[colormap]
                     else:
-                        dmin = float(np.min(raw_vals))
-                        dmax = float(np.max(raw_vals))
-                        lo = float(np.percentile(raw_vals, p_low))
-                        hi = float(np.percentile(raw_vals, p_high))
-                        if not math.isfinite(hi - lo) or hi <= lo:
-                            lo, hi = dmin, dmax
-                        span = (hi - lo) if hi > lo else 1.0
-                        norm = np.clip((np.where(valid, arr.data.astype(np.float64), lo) - lo) / span, 0.0, 1.0)
-                        if colormap in matplotlib.colormaps:
-                            cmap = matplotlib.colormaps[colormap]
-                        else:
-                            try:
-                                from gis_agent.integrations.plotting.palettes import (
-                                    DIVERGING_PALETTES,
-                                    get_scientific_cmap,
-                                )
-                                kind_p = "diverging" if colormap in DIVERGING_PALETTES else "sequential"
-                                cmap = get_scientific_cmap(kind_p, colormap)
-                            except Exception:
-                                cmap = matplotlib.colormaps["viridis"]
-                        rgba = cmap(norm)
-                        rgba[:, :, 3] = np.where(valid, 1.0, 0.0)
-                        rgba_u8 = np.clip(rgba * 255.0, 0, 255).astype(np.uint8)
-                        stats = {
-                            "min": round(dmin, 6),
-                            "max": round(dmax, 6),
-                            "vmin": round(lo, 6),
-                            "vmax": round(hi, 6),
-                            "mode": "single",
-                        }
+                        try:
+                            from gis_agent.integrations.plotting.palettes import (
+                                DIVERGING_PALETTES,
+                                get_scientific_cmap,
+                            )
+                            kind_p = "diverging" if colormap in DIVERGING_PALETTES else "sequential"
+                            cmap = get_scientific_cmap(kind_p, colormap)
+                        except Exception:
+                            cmap = matplotlib.colormaps["viridis"]
+                    rgba = cmap(norm)
+                    rgba[:, :, 3] = np.where(valid, 1.0, 0.0)
+                    rgba_u8 = np.clip(rgba * 255.0, 0, 255).astype(np.uint8)
+                    stats = {
+                        "min": round(dmin, 6),
+                        "max": round(dmax, 6),
+                        "vmin": round(lo, 6),
+                        "vmax": round(hi, 6),
+                        "mode": "single",
+                    }
 
-        buf = io.BytesIO()
-        Image.fromarray(rgba_u8, mode="RGBA").save(buf, format="PNG")
-        payload = {
-            "png_bytes": buf.getvalue(),
-            "bounds_wgs84": exact_bounds,
-            "band": band,
-            "band_count": band_count,
-            "stats": stats,
-        }
-        self._cache_put(cache_key, len(payload["png_bytes"]), payload)
-        return payload
+            buf = io.BytesIO()
+            Image.fromarray(rgba_u8, mode="RGBA").save(buf, format="PNG", compress_level=1)
+            payload = {
+                "png_bytes": buf.getvalue(),
+                "bounds_wgs84": exact_bounds,
+                "band": band,
+                "band_count": band_count,
+                "stats": stats,
+            }
+            self._cache_put(cache_key, len(payload["png_bytes"]), payload)
+            return payload
 
     def identify(
         self,

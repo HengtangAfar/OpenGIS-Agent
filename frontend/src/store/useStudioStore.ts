@@ -630,7 +630,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           finalFullBbox &&
             !opts.skipAutoFit &&
             !preExisting &&
-            ((role === "result" && !hadResultBefore) || !hadAnyBoundsBefore)
+            (role === "input" || (role === "result" && !hadResultBefore) || !hadAnyBoundsBefore)
         );
 
         set((s) => {
@@ -673,7 +673,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           initialFullBbox &&
             !opts.skipAutoFit &&
             !preExisting &&
-            ((role === "result" && !hadResultBefore) || !hadAnyBoundsBefore)
+            (role === "input" || (role === "result" && !hadResultBefore) || !hadAnyBoundsBefore)
         );
         set((s) => {
           const updated = s.layers.map((l) =>
@@ -690,6 +690,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
             layers: s.orderPinned ? updated : sortLayersByCartography(updated),
             ...(shouldAutoFit && initialFullBbox
               ? { fitBoundsTarget: initialFullBbox, fitBoundsSeq: s.fitBoundsSeq + 1 }
+              : {}),
+            ...(!initialFullBbox
+              ? { toast: `栅格图层「${name}」缺少有效的 WGS84 坐标范围，无法在地图上定位显示` }
               : {}),
           };
         });

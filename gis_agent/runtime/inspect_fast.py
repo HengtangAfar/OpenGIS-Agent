@@ -119,6 +119,7 @@ def _inspect_vector_pyogrio(source: str) -> dict[str, Any]:
 def _inspect_raster_rasterio(source: str) -> dict[str, Any]:
     import numpy as np
     import rasterio
+    from rasterio.enums import Resampling
 
     with rasterio.open(source) as dataset:
         if dataset.count == 0 and dataset.subdatasets:
@@ -135,17 +136,24 @@ def _inspect_raster_rasterio(source: str) -> dict[str, Any]:
         out_w = max(1, min(dataset.width, 256))
         bands = []
         for idx in range(1, dataset.count + 1):
-            sample = dataset.read(idx, out_shape=(out_h, out_w), masked=True)
-            total_px = sample.size
-            compressed = sample.compressed()
-            finite = compressed[np.isfinite(compressed)] if compressed.size else compressed
             scale = float(dataset.scales[idx - 1]) if dataset.scales else 1.0
             offset = float(dataset.offsets[idx - 1]) if dataset.offsets else 0.0
-            overview = {
-                "valid_ratio": round(float(finite.size / total_px), 4) if total_px else 0.0,
-                "raw_min": float(finite.min()) if finite.size else None,
-                "raw_max": float(finite.max()) if finite.size else None,
-            }
+            overview: dict[str, Any] | None = None
+            if dataset.count <= 4 or idx <= 4:
+                sample = dataset.read(
+                    idx,
+                    out_shape=(out_h, out_w),
+                    masked=True,
+                    resampling=Resampling.nearest,
+                )
+                total_px = sample.size
+                compressed = sample.compressed()
+                finite = compressed[np.isfinite(compressed)] if compressed.size else compressed
+                overview = {
+                    "valid_ratio": round(float(finite.size / total_px), 4) if total_px else 0.0,
+                    "raw_min": float(finite.min()) if finite.size else None,
+                    "raw_max": float(finite.max()) if finite.size else None,
+                }
             bands.append(
                 {
                     "band": idx,
