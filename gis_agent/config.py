@@ -91,7 +91,20 @@ class QGISConfig:
                 raise FileNotFoundError(f"QGIS 启动器不存在：{path}")
 
 
+def _mac_qgis_launchers(root: Path) -> tuple[Path, Path] | None:
+    for directory in (root / "Contents/MacOS", root / "Contents/MacOS/bin", root, root / "bin"):
+        proc = directory / "qgis_process"
+        if not proc.is_file() or not os.access(proc, os.X_OK):
+            continue
+        for python in (directory / "python3", *sorted(directory.glob("python3.*")), directory / "python"):
+            if python.is_file() and os.access(python, os.X_OK):
+                return proc, python
+    return None
+
+
 def _qgis_launchers_in_dir(root: Path) -> tuple[Path, Path] | None:
+    if sys.platform == "darwin":
+        return _mac_qgis_launchers(root)
     bin_dir = root / "bin"
     if not bin_dir.is_dir():
         return None
@@ -126,6 +139,15 @@ def detect_qgis(project: Path | None = None, fonts: tuple[Path, ...] = ()) -> QG
     base = project or Path.cwd()
     if os.environ.get("GIS_AGENT_QGIS_DIR") or os.environ.get("GIS_AGENT_QGIS_PROCESS"):
         qgis_dir = configured_path("GIS_AGENT_QGIS_DIR", base, base)
+        if sys.platform == "darwin":
+            found = _qgis_launchers_in_dir(qgis_dir)
+            if found is None and not (os.environ.get("GIS_AGENT_QGIS_PROCESS") and os.environ.get("GIS_AGENT_QGIS_PYTHON")):
+                raise FileNotFoundError(f"未找到 QGIS 启动器：{qgis_dir}")
+            return QGISConfig(
+                configured_path("GIS_AGENT_QGIS_PROCESS", found[0] if found else qgis_dir / "Contents/MacOS/qgis_process", base),
+                configured_path("GIS_AGENT_QGIS_PYTHON", found[1] if found else qgis_dir / "Contents/MacOS/python3", base),
+                fonts,
+            )
         return QGISConfig(
             configured_path("GIS_AGENT_QGIS_PROCESS", qgis_dir / "bin/qgis_process-qgis-ltr.bat", base),
             configured_path("GIS_AGENT_QGIS_PYTHON", qgis_dir / "bin/python-qgis-ltr.bat", base),
@@ -139,7 +161,8 @@ def detect_qgis(project: Path | None = None, fonts: tuple[Path, ...] = ()) -> QG
     ):
         which_proc = shutil.which(cmd_name)
         if which_proc:
-            found = _qgis_launchers_in_dir(Path(which_proc).resolve().parent.parent)
+            proc_dir = Path(which_proc).resolve().parent
+            found = _qgis_launchers_in_dir(proc_dir if sys.platform == "darwin" else proc_dir.parent)
             if found is not None:
                 return QGISConfig(found[0], found[1], fonts, auto_detected=True)
     if os.name == "nt":
@@ -154,7 +177,7 @@ def detect_qgis(project: Path | None = None, fonts: tuple[Path, ...] = ()) -> QG
             if found is not None:
                 return QGISConfig(found[0], found[1], fonts, auto_detected=True)
     elif sys.platform == "darwin":
-        for root in (Path("/Applications/QGIS-LTR.app/Contents/MacOS"), Path("/Applications/QGIS.app/Contents/MacOS")):
+        for root in sorted(Path("/Applications").glob("QGIS*.app"), reverse=True):
             found = _qgis_launchers_in_dir(root)
             if found is not None:
                 return QGISConfig(found[0], found[1], fonts, auto_detected=True)

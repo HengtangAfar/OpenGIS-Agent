@@ -29,6 +29,7 @@ __pycache__/
 *.sqlite-*
 *.log
 *.tmp
+.DS_Store
 
 # V9.1 Studio frontend, Tauri desktop & packaging artifacts
 /frontend/node_modules/

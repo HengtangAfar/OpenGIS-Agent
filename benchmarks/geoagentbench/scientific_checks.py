@@ -10,12 +10,17 @@ import sys
 from collections import deque
 from pathlib import Path
 import numpy as np
-from osgeo import gdal, osr
-
-gdal.UseExceptions()
+try:
+    from osgeo import gdal, osr
+except ImportError:  # Pure array checks remain usable without a QGIS/GDAL Python install.
+    gdal = osr = None
+else:
+    gdal.UseExceptions()
 
 
 def raster(path):
+    if gdal is None:
+        raise RuntimeError('GDAL Python bindings are required for raster checks')
     ds=gdal.Open(str(path));b=ds.GetRasterBand(1);a=b.ReadAsArray().astype(float)
     nd=b.GetNoDataValue();valid=np.isfinite(a)
     if nd is not None:valid &= a!=nd
@@ -25,6 +30,7 @@ def raster(path):
 
 def same_grid(a,b):
     if a['shape']!=b['shape'] or not np.allclose(a['transform'],b['transform'],rtol=0,atol=1e-8):return False
+    if osr is None:return a['crs']==b['crs']
     x=osr.SpatialReference();y=osr.SpatialReference()
     if not a['crs'] or not b['crs']:return a['crs']==b['crs']
     x.ImportFromWkt(a['crs']);y.ImportFromWkt(b['crs'])

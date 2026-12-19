@@ -2,7 +2,9 @@
 import json
 import logging
 import os
+import re
 import sys
+import subprocess
 import time
 import traceback
 from dataclasses import asdict, replace
@@ -153,14 +155,19 @@ def execute(work, run):
 
 def locked_execute(work,run):
     """One writer per original Session, including overlapping supervisor queues."""
-    import msvcrt
     lock=work/'records/worker.lock';lock.parent.mkdir(parents=True,exist_ok=True)
     with lock.open('a+b') as stream:
         stream.seek(0);stream.write(b'1');stream.flush()
         deadline=time.monotonic()+1900
         while True:
             try:
-                stream.seek(0);msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1);break
+                if os.name == 'nt':
+                    import msvcrt
+                    stream.seek(0);msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
+                break
             except OSError:
                 if time.monotonic()>deadline:raise Protection('Timed out waiting for current Session writer')
                 time.sleep(1)
@@ -169,16 +176,30 @@ def locked_execute(work,run):
             while (run/'infrastructure-pause.json').exists():
                 time.sleep(5)
             # Admission only: do not interrupt an already running native GIS operation.
-            import ctypes
-            class Memory(ctypes.Structure):
-                _fields_=[('length',ctypes.c_ulong),('load',ctypes.c_ulong),
-                          *[(name,ctypes.c_ulonglong) for name in ['total','available','page_total','page_available','virtual_total','virtual_available','extended']]]
+            if os.name == 'nt':
+                import ctypes
+                class Memory(ctypes.Structure):
+                    _fields_=[('length',ctypes.c_ulong),('load',ctypes.c_ulong),
+                              *[(name,ctypes.c_ulonglong) for name in ['total','available','page_total','page_available','virtual_total','virtual_available','extended']]]
             minimum=1536*1024**2 if work.parent.name.isdigit() and int(work.parent.name) in range(47,53) else 768*1024**2
             waiting=None
             while True:
-                memory=Memory();memory.length=ctypes.sizeof(memory)
-                ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
-                if memory.available>=minimum:break
+                if os.name == 'nt':
+                    memory=Memory();memory.length=ctypes.sizeof(memory)
+                    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(memory))
+                    available=memory.available
+                elif sys.platform == 'darwin':
+                    stats = subprocess.check_output(['/usr/bin/vm_stat'], text=True, timeout=5)
+                    page_size = int(re.search(r'page size of (\d+) bytes', stats).group(1))
+                    reclaimable_pages = 0
+                    for line in stats.splitlines():
+                        match = re.match(r'Pages (?:free|inactive|speculative|purgeable):\s*([\d,]+)\.?$', line)
+                        if match:
+                            reclaimable_pages += int(match.group(1).replace(',', ''))
+                    available = reclaimable_pages * page_size
+                else:
+                    available=os.sysconf('SC_AVPHYS_PAGES')*os.sysconf('SC_PAGE_SIZE')
+                if available>=minimum:break
                 if waiting is None:
                     waiting=now();save(work/'records/resource-wait.json',{'started':waiting,'minimum_free_bytes':minimum})
                 time.sleep(5)
@@ -186,7 +207,12 @@ def locked_execute(work,run):
                 save(work/'records/resource-wait.json',{'started':waiting,'ended':now(),'minimum_free_bytes':minimum})
             execute(work,run)
         finally:
-            stream.seek(0);msvcrt.locking(stream.fileno(),msvcrt.LK_UNLCK,1)
+            if os.name == 'nt':
+                import msvcrt
+                stream.seek(0);msvcrt.locking(stream.fileno(),msvcrt.LK_UNLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(),fcntl.LOCK_UN)
 
 
 if __name__ == '__main__':
