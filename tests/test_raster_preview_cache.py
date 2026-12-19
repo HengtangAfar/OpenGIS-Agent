@@ -157,3 +157,24 @@ def test_inspect_raster_multiband_limits_overview_stats_to_first_4_bands(tmp_pat
         assert info["bands"][i]["overview_sample"] is not None
     for i in range(4, 6):
         assert info["bands"][i]["overview_sample"] is None
+
+
+def test_spatial_service_inflight_locks_cleared_after_concurrent_requests(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    tif = tmp_path / "concurrent.tif"
+    arr = np.linspace(0.0, 100.0, 64 * 64, dtype=np.float32).reshape(64, 64)
+    _write_test_tif(tif, arr, crs="EPSG:4326", transform=from_origin(118.0, 32.0, 0.01, 0.01), nodata=-9999.0)
+
+    svc = SpatialService()
+
+    def _fetch(colormap: str) -> bytes:
+        return svc.get_raster_preview(str(tif), width=128, height=128, band=1, colormap=colormap)["png_bytes"]
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_fetch, ["viridis", "viridis", "plasma", "plasma", "inferno", "viridis"]))
+
+    assert len(results) == 6
+    assert all(len(b) > 0 for b in results)
+    assert svc._inflight == {}
+

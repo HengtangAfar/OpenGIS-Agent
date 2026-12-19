@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
 import hashlib
 import io
 import math
@@ -262,7 +264,7 @@ class SpatialService:
 
     def __init__(self) -> None:
         self._lock = RLock()
-        self._inflight: dict[str, Lock] = {}
+        self._inflight: dict[str, list[Any]] = {}
         self._raster_data_cache: OrderedDict[str, tuple[int, dict[str, Any]]] = OrderedDict()
         self._raster_data_cache_bytes = 0
         self._raster_cache: OrderedDict[str, tuple[int, dict[str, Any]]] = OrderedDict()
@@ -310,13 +312,24 @@ class SpatialService:
     def _cache_put(self, key: str, size_bytes: int, value: dict[str, Any]) -> None:
         self._lru_put(self._raster_cache, "_raster_cache_bytes", RASTER_CACHE_MAX_BYTES, key, size_bytes, value)
 
-    def _key_lock(self, key: str) -> Lock:
+    @contextmanager
+    def _key_lock(self, key: str) -> Iterator[None]:
         with self._lock:
-            lock = self._inflight.get(key)
-            if lock is None:
-                lock = Lock()
-                self._inflight[key] = lock
-            return lock
+            entry = self._inflight.get(key)
+            if entry is None:
+                entry = [Lock(), 0]
+                self._inflight[key] = entry
+            entry[1] += 1
+            lock: Lock = entry[0]
+        lock.acquire()
+        try:
+            yield
+        finally:
+            lock.release()
+            with self._lock:
+                entry[1] -= 1
+                if entry[1] <= 0 and self._inflight.get(key) is entry:
+                    del self._inflight[key]
 
     def get_layer_meta(self, authorized_uri: str) -> dict[str, Any]:
         file_path, _layer = _split_uri(authorized_uri)

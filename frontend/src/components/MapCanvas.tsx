@@ -213,6 +213,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   const initialStyleKeyRef = useRef<string | null>(null);
   const pendingFitBoundsRef = useRef<[number, number, number, number] | null>(null);
   const rasterSourceMetaRef = useRef<Map<string, { url: string; coordsKey: string }>>(new Map());
+  const rasterSourceListenersRef = useRef<Map<string, (ev: maplibregl.MapSourceDataEvent) => void>>(new Map());
   const terrainActive = terrainEnabled && basemap !== "offline" && !missingProvider;
   const terrainActiveRef = useRef(terrainActive);
   terrainActiveRef.current = terrainActive;
@@ -257,8 +258,15 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "bottom-right");
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-left");
+    const clearRasterListeners = (m: maplibregl.Map) => {
+      for (const listener of rasterSourceListenersRef.current.values()) {
+        m.off("sourcedata", listener);
+      }
+      rasterSourceListenersRef.current.clear();
+    };
     const onStyleLoad = () => {
       styleReadyRef.current = true;
+      clearRasterListeners(map);
       rasterSourceMetaRef.current.clear();
       syncHillshade(map, hillshadeRef.current.enabled, hillshadeRef.current.basemap);
       syncTerrain(map, terrainActiveRef.current);
@@ -314,6 +322,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
         ctrl.abort();
       }
       viewportControllersRef.current.clear();
+      clearRasterListeners(map);
       rasterSourceMetaRef.current.clear();
       initialStyleKeyRef.current = null;
       pendingFitBoundsRef.current = null;
@@ -336,6 +345,10 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     initialStyleKeyRef.current = null;
     const style = buildStyleSpec(basemap, { carto_api_key, tianditu_token }, basemapLabels);
     styleReadyRef.current = false;
+    for (const listener of rasterSourceListenersRef.current.values()) {
+      map.off("sourcedata", listener);
+    }
+    rasterSourceListenersRef.current.clear();
     rasterSourceMetaRef.current.clear();
     map.setStyle(style, {
       diff: false,
@@ -388,6 +401,12 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     for (const cachedId of Array.from(rasterSourceMetaRef.current.keys())) {
       if (!activeIds.has(cachedId)) {
         rasterSourceMetaRef.current.delete(cachedId);
+        const oldSrcId = `ogis-${cachedId}`;
+        const oldListener = rasterSourceListenersRef.current.get(oldSrcId);
+        if (oldListener) {
+          map.off("sourcedata", oldListener);
+          rasterSourceListenersRef.current.delete(oldSrcId);
+        }
       }
     }
 
@@ -491,12 +510,21 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
             paint: { "raster-opacity": lyr.opacity, "raster-fade-duration": 0 },
           });
           rasterSourceMetaRef.current.set(lyr.id, { url: lyr.rasterUrl, coordsKey });
+          const prevListener = rasterSourceListenersRef.current.get(srcId);
+          if (prevListener) {
+            map.off("sourcedata", prevListener);
+            rasterSourceListenersRef.current.delete(srcId);
+          }
           const onSourceData = (ev: maplibregl.MapSourceDataEvent) => {
             if (ev.sourceId === srcId && ev.isSourceLoaded) {
               map.off("sourcedata", onSourceData);
+              if (rasterSourceListenersRef.current.get(srcId) === onSourceData) {
+                rasterSourceListenersRef.current.delete(srcId);
+              }
               map.triggerRepaint();
             }
           };
+          rasterSourceListenersRef.current.set(srcId, onSourceData);
           map.on("sourcedata", onSourceData);
           map.triggerRepaint();
         } else if (!map.getLayer(rId)) {

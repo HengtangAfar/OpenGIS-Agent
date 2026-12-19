@@ -16,7 +16,12 @@ Set-Location $RepoRoot
 $DistDir = Join-Path $RepoRoot "dist"
 $StagingRuntime = Join-Path $DistDir "staging\runtime"
 $ResourcesRuntime = Join-Path $RepoRoot "desktop\src-tauri\resources\runtime"
-$PortableDir = Join-Path $DistDir "OpenGIS-Studio-9.2.2-x64-portable"
+$TauriConfPath = Join-Path $RepoRoot "desktop\src-tauri\tauri.conf.json"
+$Version = (Get-Content -Path $TauriConfPath -Raw -Encoding UTF8 | ConvertFrom-Json).version
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    throw "Could not read the desktop version from $TauriConfPath."
+}
+$PortableDir = Join-Path $DistDir "OpenGIS-Studio-$Version-x64-portable"
 
 function Clear-StaleProxy {
     $env:HTTP_PROXY = ""
@@ -145,14 +150,14 @@ New-Item -ItemType Directory -Path $PortableDir -Force | Out-Null
 Copy-Item -Path $ExeSrc -Destination (Join-Path $PortableDir "OpenGIS-Studio.exe") -Force
 Copy-Item -Path $StagingRuntime -Destination (Join-Path $PortableDir "runtime") -Recurse -Force
 @"
-OpenGIS Studio v9.2.2 (Portable)
+OpenGIS Studio v$Version (Portable)
 ================================
 1. Double-click OpenGIS-Studio.exe to launch (zero Python/QGIS/Git prerequisites).
 2. On first run, open Settings -> enter your DeepSeek / OpenAI API Key (stored in Windows Credential Manager).
 3. Drag .shp / .gpkg / .geojson / .tif files directly onto the map canvas or switch working folders via the top bar.
 "@ | Set-Content -Path (Join-Path $PortableDir "README_FIRST.txt") -Encoding UTF8
 
-$PortableZip = Join-Path $DistDir "OpenGIS-Studio-9.2.2-x64-portable.zip"
+$PortableZip = Join-Path $DistDir "OpenGIS-Studio-$Version-x64-portable.zip"
 if (Test-Path $PortableZip) { Remove-Item $PortableZip -Force }
 Compress-Archive -Path $PortableDir -DestinationPath $PortableZip -CompressionLevel Optimal
 
@@ -160,7 +165,7 @@ if (-not $PortableOnly) {
     $NsisDir = Join-Path $RepoRoot "desktop\src-tauri\target\release\bundle\nsis"
     $SetupSrc = Get-ChildItem -Path $NsisDir -Filter "*setup.exe" | Select-Object -First 1
     if ($SetupSrc) {
-        $SetupDest = Join-Path $DistDir "OpenGIS-Studio-9.2.2-x64-setup.exe"
+        $SetupDest = Join-Path $DistDir "OpenGIS-Studio-$Version-x64-setup.exe"
         Copy-Item -Path $SetupSrc.FullName -Destination $SetupDest -Force
         Write-Host "NSIS Setup : $SetupDest ($([math]::Round((Get-Item $SetupDest).Length / 1MB, 1)) MB)" -ForegroundColor Green
     }
