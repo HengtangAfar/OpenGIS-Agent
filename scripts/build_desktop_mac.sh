@@ -196,9 +196,9 @@ rm -rf -- "$RESOURCES_RUNTIME"
 mkdir -p "$RESOURCES_RUNTIME"
 ditto "$STAGING_RUNTIME" "$RESOURCES_RUNTIME"
 
-echo "==> [5/5] Building the macOS .app and .dmg with Tauri..."
+echo "==> [5/5] Building the macOS .app with Tauri..."
 pnpm --dir desktop install
-pnpm --dir desktop tauri build --bundles app,dmg --config src-tauri/tauri.release.conf.json
+pnpm --dir desktop tauri build --bundles app --config src-tauri/tauri.release.conf.json
 
 APP_BUNDLE="$TARGET_DIR/release/bundle/macos/OpenGIS Studio.app"
 if [[ ! -d "$APP_BUNDLE" ]]; then
@@ -212,15 +212,15 @@ if [[ "$ARTIFACT_ARCH" == "arm64" ]]; then
   codesign --verify --deep --strict "$APP_BUNDLE"
 fi
 
-DMG_DIR="$TARGET_DIR/release/bundle/dmg"
-DMG_SOURCE="$(find "$DMG_DIR" -maxdepth 1 -type f -name '*.dmg' -print -quit 2>/dev/null || true)"
-if [[ -z "$DMG_SOURCE" ]]; then
-  echo "Tauri did not produce a .dmg under $DMG_DIR." >&2
-  exit 1
-fi
-
+echo "==> Creating read-only .dmg from the signed app bundle..."
 mkdir -p "$DIST_DIR"
 DMG_DEST="$DIST_DIR/OpenGIS-Studio-$VERSION-$ARTIFACT_ARCH.dmg"
-cp -f "$DMG_SOURCE" "$DMG_DEST"
+DMG_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/opengis-dmg.XXXXXX")"
+trap 'rm -rf -- "$DMG_STAGE"' EXIT
+ditto "$APP_BUNDLE" "$DMG_STAGE/OpenGIS Studio.app"
+ln -s /Applications "$DMG_STAGE/Applications"
+hdiutil create -volname "OpenGIS Studio" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_DEST"
+rm -rf -- "$DMG_STAGE"
+trap - EXIT
 
 echo "==> macOS package ready: $DMG_DEST ($(du -h "$DMG_DEST" | awk '{print $1}'))"
