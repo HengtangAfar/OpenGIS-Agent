@@ -1,13 +1,43 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import { Check, FolderPlus, Map as MapIcon, X } from "lucide-react";
+import { Check, FolderPlus, Map as MapIcon, Mountain, Layers, X } from "lucide-react";
 import { api } from "../api/client";
 import { useStudioStore } from "../store/useStudioStore";
 import { formatLayerDisplayName, isValidWgs84Bbox } from "../utils/layerOrder";
-import type { BasemapKind, GeoJsonFeatureCollection, LayerItem } from "../types/studio";
+import { hillshadeTileUrl, missingBasemapProvider } from "../utils/basemap";
+export { missingBasemapProvider } from "../utils/basemap";
+import type { BasemapConfig, BasemapKind, GeoJsonFeatureCollection, LayerItem } from "../types/studio";
 
-function buildStyleSpec(basemap: BasemapKind): maplibregl.StyleSpecification {
-  if (basemap === "offline") {
+const esriVectorItems = {
+  esri_street: "de26a3cf4cc9451298ea173c4b324736",
+  esri_topo: "7dc6cea0b1764a1f9af2e679f642f0f5",
+};
+
+// Esri's vector styles keep text in symbol layers, so labels can be hidden
+// without changing the underlying street or topographic map.
+export function prepareEsriVectorStyle(style: maplibregl.StyleSpecification, showLabels: boolean): maplibregl.StyleSpecification {
+  const source = style.sources.esri;
+  return {
+    ...style,
+    sources: {
+      ...style.sources,
+      ...(source?.type === "vector" ? {
+        esri: {
+          type: "vector" as const,
+          tiles: ["https://basemaps.arcgis.com/arcgis/rest/services/World_Basemap_v2/VectorTileServer/tile/{z}/{y}/{x}.pbf"],
+          maxzoom: 22,
+          attribution: '© <a href="https://www.esri.com/">Esri</a> and data providers',
+        },
+      } : {}),
+    },
+    layers: showLabels ? style.layers : style.layers.filter(
+      (layer) => !(layer.type === "symbol" && layer.layout && "text-field" in layer.layout),
+    ),
+  };
+}
+
+export function buildStyleSpec(basemap: BasemapKind, config: BasemapConfig, showLabels = true): maplibregl.StyleSpecification | string {
+  if (basemap === "offline" || missingBasemapProvider(basemap, config)) {
     return {
       version: 8,
       name: "OpenGIS Offline",
@@ -21,18 +51,98 @@ function buildStyleSpec(basemap: BasemapKind): maplibregl.StyleSpecification {
       ],
     };
   }
-  const tiles: Record<Exclude<BasemapKind, "offline">, string[]> = {
-    positron: ["https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"],
-    dark: ["https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"],
-    osm: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+  const osmAttribution = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+  const rasterSource = (tiles: string[], maxzoom: number, attribution?: string) => ({
+    type: "raster" as const, tiles, tileSize: 256, maxzoom,
+    ...(attribution ? { attribution } : {}),
+  });
+  if (basemap === "tianditu_vec" || basemap === "tianditu_img" || basemap === "tianditu_ter") {
+    const [base, labels] = {
+      tianditu_vec: ["vec", "cva"], tianditu_img: ["img", "cia"], tianditu_ter: ["ter", "cta"],
+    }[basemap];
+    const wmts = (layer: string) => Array.from({ length: 8 }, (_, index) =>
+      `https://t${index}.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&tk=${encodeURIComponent(config.tianditu_token.trim())}`
+    );
+    return {
+      version: 8,
+      sources: {
+        basemap: rasterSource(wmts(base), 18, '© <a href="https://www.tianditu.gov.cn/">天地图</a>'),
+        ...(showLabels ? { labels: rasterSource(wmts(labels), 18) } : {}),
+      },
+      layers: [
+        { id: "basemap-tiles", type: "raster", source: "basemap" },
+        ...(showLabels ? [{ id: "basemap-labels", type: "raster" as const, source: "labels" }] : []),
+      ],
+    };
+  }
+  if (basemap === "esri_street" || basemap === "esri_topo") {
+    return `https://www.arcgis.com/sharing/rest/content/items/${esriVectorItems[basemap]}/resources/styles/root.json`;
+  }
+  if (basemap === "esri_imagery") {
+    const esriTiles = (service: string) => [
+      `https://services.arcgisonline.com/ArcGIS/rest/services/${service}/MapServer/tile/{z}/{y}/{x}`,
+    ];
+    const baseTiles = esriTiles("World_Imagery");
+    return {
+      version: 8,
+      sources: {
+        basemap: rasterSource(baseTiles, 19, '© <a href="https://www.esri.com/">Esri</a> and data providers'),
+        ...(showLabels ? { labels: rasterSource(esriTiles("Reference/World_Boundaries_and_Places"), 19) } : {}),
+      },
+      layers: [
+        { id: "basemap-tiles", type: "raster", source: "basemap" },
+        ...(showLabels ? [{ id: "basemap-labels", type: "raster" as const, source: "labels" }] : []),
+      ],
+    };
+  }
+  const cartoStyles = {
+    positron: ["rastertiles/light_all", "rastertiles/light_nolabels"],
+    dark: ["rastertiles/dark_all", "rastertiles/dark_nolabels"],
+    voyager: ["rastertiles/voyager", "rastertiles/voyager_nolabels"],
   };
+  const tiles = basemap === "osm"
+    ? "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+    : `https://basemaps.cartocdn.com/${cartoStyles[basemap][showLabels ? 0 : 1]}/{z}/{x}/{y}.png?key=${encodeURIComponent(config.carto_api_key.trim())}`;
+  const attribution = basemap === "osm"
+    ? osmAttribution
+    : `${osmAttribution} · © <a href="https://carto.com/attributions">CARTO</a>`;
   return {
     version: 8,
-    sources: {
-      basemap: { type: "raster", tiles: tiles[basemap], tileSize: 256, maxzoom: 19 },
-    },
+    sources: { basemap: rasterSource([tiles], 19, attribution) },
     layers: [{ id: "basemap-tiles", type: "raster", source: "basemap" }],
   };
+}
+
+function syncHillshade(map: maplibregl.Map, enabled: boolean, basemap: BasemapKind) {
+  if (map.getLayer("studio-hillshade")) map.removeLayer("studio-hillshade");
+  if (map.getSource("studio-hillshade")) map.removeSource("studio-hillshade");
+  if (!enabled) return;
+  map.addSource("studio-hillshade", {
+    type: "raster", tileSize: 256, maxzoom: 19,
+    tiles: [hillshadeTileUrl(basemap)],
+    attribution: '© <a href="https://www.esri.com/">Esri</a> and data providers',
+  });
+  const before = map.getStyle().layers.find((layer) =>
+    layer.id === "basemap-labels" || layer.id.startsWith("ogis-") ||
+    (layer.type === "symbol" && layer.layout && "text-field" in layer.layout)
+  )?.id;
+  map.addLayer({ id: "studio-hillshade", type: "raster", source: "studio-hillshade", paint: { "raster-opacity": 0.38 } }, before);
+}
+
+function syncTerrain(map: maplibregl.Map, enabled: boolean) {
+  if (enabled) {
+    if (!map.getSource("studio-elevation")) {
+      map.addSource("studio-elevation", {
+        type: "raster-dem", encoding: "terrarium", tileSize: 256, maxzoom: 14,
+        tiles: ["https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png"],
+        attribution: '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Mapzen elevation</a>',
+      });
+    }
+    map.setTerrain({ source: "studio-elevation", exaggeration: 1 });
+  } else {
+    map.setTerrain(null);
+    if (map.getSource("studio-elevation")) map.removeSource("studio-elevation");
+  }
 }
 
 function rampFillExpression(layer: LayerItem): any {
@@ -59,6 +169,12 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     activeLayerId,
     files,
     basemap,
+    basemapLabels,
+    terrainEnabled,
+    setTerrainEnabled,
+    hillshadeOverlay,
+    setHillshadeOverlay,
+    basemapConfig,
     mapTool,
     fitBoundsSeq,
     fitBoundsTarget,
@@ -86,10 +202,19 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     attachAndAddLayer,
     setAttrLayerPath,
     setToast,
+    setSettingsOpen,
   } = useStudioStore();
+  const { carto_api_key, tianditu_token } = basemapConfig;
+  const missingProvider = missingBasemapProvider(basemap, basemapConfig);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef(false);
+  const terrainActive = terrainEnabled && basemap !== "offline" && !missingProvider;
+  const terrainActiveRef = useRef(terrainActive);
+  terrainActiveRef.current = terrainActive;
+  const hillshadeRef = useRef({ enabled: hillshadeOverlay, basemap });
+  hillshadeRef.current = { enabled: hillshadeOverlay, basemap };
   const bboxStartRef = useRef<[number, number] | null>(null);
   const viewportTimerRef = useRef<number | null>(null);
   const viewportControllersRef = useRef<Map<string, AbortController>>(new Map());
@@ -115,14 +240,22 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     if (!containerRef.current || mapRef.current) return;
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: buildStyleSpec(basemap),
+      style: basemap === "esri_street" || basemap === "esri_topo"
+        ? buildStyleSpec("offline", basemapConfig)
+        : buildStyleSpec(basemap, basemapConfig, basemapLabels),
       center: [118.8, 32.1],
       zoom: 5,
-      attributionControl: false,
+      pitch: terrainActiveRef.current ? 60 : 0,
+      attributionControl: { compact: false },
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "bottom-right");
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-left");
-    const onStyleLoad = () => syncMapLayers();
+    const onStyleLoad = () => {
+      styleReadyRef.current = true;
+      syncHillshade(map, hillshadeRef.current.enabled, hillshadeRef.current.basemap);
+      syncTerrain(map, terrainActiveRef.current);
+      syncMapLayers();
+    };
     const onMoveCursor = (ev: maplibregl.MapMouseEvent) => {
       setCursorInfo({
         lon: ev.lngLat.lng,
@@ -161,6 +294,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
       observer.disconnect();
       map.remove();
       mapRef.current = null;
+      styleReadyRef.current = false;
     };
   }, []);
 
@@ -168,8 +302,27 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    map.setStyle(buildStyleSpec(basemap));
-  }, [basemap]);
+    const style = buildStyleSpec(basemap, { carto_api_key, tianditu_token }, basemapLabels);
+    styleReadyRef.current = false;
+    map.setStyle(style, {
+      diff: false,
+      ...(typeof style === "string" ? {
+        transformStyle: (_previous, next) => prepareEsriVectorStyle(next, basemapLabels),
+      } : {}),
+    });
+  }, [basemap, basemapLabels, carto_api_key, tianditu_token]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (styleReadyRef.current) syncTerrain(map, terrainActive);
+    map.easeTo({ pitch: terrainActive ? 60 : 0 });
+  }, [terrainActive]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && styleReadyRef.current) syncHillshade(map, hillshadeOverlay, basemap);
+  }, [hillshadeOverlay, basemap]);
 
   // Fit bounds when triggered (strict WGS84 sanity check)
   useEffect(() => {
@@ -188,7 +341,8 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   // Sync OpenGIS layers into MapLibre style with explicit Z-order and preserved system overlays
   const syncMapLayers = () => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    // The style can accept layers while remote raster tiles are still loading.
+    if (!map?.getStyle()) return;
 
     const currentLayers = useStudioStore.getState().layers;
     const activeIds = new Set(currentLayers.map((l) => l.id));
@@ -406,7 +560,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (map.isStyleLoaded()) {
+    if (map.getStyle()) {
       syncMapLayers();
     } else {
       const onStyle = () => syncMapLayers();
@@ -415,7 +569,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
         map.off("style.load", onStyle);
       };
     }
-  }, [layers, basemap, fitBoundsSeq, highlightedFeature, drawnBboxWgs84, drawnGeometryGeojson]);
+  }, [layers, basemap, basemapLabels, carto_api_key, tianditu_token, fitBoundsSeq, highlightedFeature, drawnBboxWgs84, drawnGeometryGeojson]);
 
   // Viewport-adaptive debounced reload for truncated large vector layers
   useEffect(() => {
@@ -647,6 +801,29 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
           ref={containerRef}
           className={`w-full h-full ${mapTool !== "pan" ? "cursor-crosshair" : ""}`}
         />
+
+        <div className="absolute top-3 left-3 z-10 flex gap-2">
+        <button
+          type="button" aria-pressed={terrainActive} disabled={basemap === "offline" || !!missingProvider}
+          onClick={() => setTerrainEnabled(!terrainEnabled)}
+          className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-md disabled:opacity-50 ${terrainActive ? "border-teal-700 bg-teal-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}
+        >
+          <Mountain size={15} /> 3D 地形
+        </button>
+        <button type="button" aria-pressed={hillshadeOverlay} onClick={() => void setHillshadeOverlay(!hillshadeOverlay)}
+          className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium shadow-md ${hillshadeOverlay ? "border-teal-700 bg-teal-700 text-white" : "border-slate-300 bg-white text-slate-700"}`}>
+          <Layers size={15} /> 山体阴影
+        </button>
+        </div>
+
+        {missingProvider && (
+          <div role="status" className="absolute top-3 left-1/2 -translate-x-1/2 z-20 w-max max-w-[calc(100%-1.5rem)] rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 shadow-md flex items-center gap-3">
+            <span>尚未填写{missingProvider === "CARTO" ? " CARTO API Key" : "天地图 Key (tk)"}，当前使用离线底图。</span>
+            <button type="button" onClick={() => setSettingsOpen(true, 2)} className="shrink-0 rounded border border-amber-400 bg-white px-2 py-1 font-medium hover:bg-amber-100">
+              前往设置
+            </button>
+          </div>
+        )}
 
         {mapTool === "polygon" && polyVerts.length >= 3 && (
           <button

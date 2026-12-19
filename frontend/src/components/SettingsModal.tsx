@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, KeyRound, X } from "lucide-react";
 import { api } from "../api/client";
-import { useStudioStore } from "../store/useStudioStore";
+import { useStudioStore, waitForBasemapLabelsSave, type SettingsStep } from "../store/useStudioStore";
 
 import type { EnvInfo, StudioPreferences } from "../types/studio";
 import { PreferenceQuestions, initialPreferences } from "./PreferenceQuestions";
 
 export function SettingsModal() {
-  const { settingsOpen, env } = useStudioStore();
-  return settingsOpen && env ? <SettingsForm initialEnv={env} /> : null;
+  const { settingsOpen, settingsInitialStep, env } = useStudioStore();
+  return settingsOpen && env ? <SettingsForm initialEnv={env} initialStep={settingsInitialStep} /> : null;
 }
 
-function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
+export function SettingsForm({ initialEnv: env, initialStep }: { initialEnv: EnvInfo; initialStep: SettingsStep }) {
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform || navigator.userAgent);
-  const { setSettingsOpen, refreshWorkspace, setToast, isTauri, setBasemap, setExecutionPolicy } = useStudioStore();
+  const { setSettingsOpen, refreshWorkspace, setToast, isTauri, basemap, basemapLabels, hillshadeOverlay, setBasemap, setExecutionPolicy } = useStudioStore();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -21,8 +21,12 @@ function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
     return () => element?.close();
   }, []);
   const firstVisit = !env.preferences;
-  const [step, setStep] = useState(0);
-  const [preferences, setPreferences] = useState<StudioPreferences>(env.preferences ?? initialPreferences);
+  const [step, setStep] = useState<number>(initialStep);
+  const [preferences, setPreferences] = useState<StudioPreferences>(() => ({
+    ...initialPreferences, ...env.preferences, basemap, basemap_labels: basemapLabels, hillshade_overlay: hillshadeOverlay,
+    carto_api_key: env.preferences?.carto_api_key ?? "",
+    tianditu_token: env.preferences?.tianditu_token ?? "",
+  }));
   const [provider, setProvider] = useState(env.credentials.provider);
   const [model, setModel] = useState(env.credentials.model);
   const [baseUrl, setBaseUrl] = useState(env.credentials.base_url);
@@ -51,10 +55,11 @@ function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
         });
       }
       if (qgisDir.trim() !== (env.qgis_dir ?? "")) await api.saveQgis(qgisDir.trim() || null);
+      await waitForBasemapLabelsSave();
       await api.savePreferences(preferences);
+      await refreshWorkspace();
       setBasemap(preferences.basemap);
       setExecutionPolicy(preferences.execution_policy);
-      await refreshWorkspace();
       setToast("已保存工作台偏好");
       setSettingsOpen(false);
     } catch (err) {
@@ -198,7 +203,47 @@ function SettingsForm({ initialEnv: env }: { initialEnv: EnvInfo }) {
             </div>
           )}
           </details>
-        </div> : <PreferenceQuestions step={step} value={preferences} onChange={setPreferences} />}
+        </div> : <>
+          <PreferenceQuestions step={step} value={preferences} onChange={setPreferences} />
+          {step === 2 && (
+            <fieldset className="mx-5 mb-5 space-y-2 border-t border-slate-200 pt-3">
+              <legend className="text-xs font-semibold text-slate-700">底图服务配置（选填）</legend>
+              {([ ["carto_api_key", "CARTO API Key"], ["tianditu_token", "天地图 Key (tk)"] ] as const).map(([key, label]) => (
+                <div key={key}>
+                  <label htmlFor={key} className="block text-xs font-medium text-slate-600 mb-1">{label}</label>
+                  <div className="flex gap-2">
+                    <input
+                      id={key} type="password" autoComplete="off" value={preferences[key]}
+                      onChange={(e) => setPreferences((p) => ({ ...p, [key]: e.target.value }))}
+                      placeholder={`请输入 ${label}`}
+                      className="min-w-0 flex-1 border border-slate-300 rounded px-2.5 py-1.5 text-xs font-mono"
+                    />
+                    <button type="button" disabled={!preferences[key]} onClick={() => setPreferences((p) => ({ ...p, [key]: "" }))}
+                      aria-label={`清空 ${label}`} className="px-2.5 py-1.5 text-xs rounded border border-slate-300 disabled:opacity-50">
+                      清空
+                    </button>
+                  </div>
+                  <a
+                    href={key === "carto_api_key" ? "https://carto.com/basemaps/apikey/" : "http://lbs.tianditu.gov.cn/"}
+                    target="_blank" rel="noopener noreferrer"
+                    onClick={(e) => {
+                      if (!isTauri) return;
+                      e.preventDefault();
+                      void api.openBasemapApplication(key === "carto_api_key" ? "carto" : "tianditu")
+                        .catch((error) => setToast(error instanceof Error ? error.message : "无法打开申请页面"));
+                    }}
+                    className="inline-block mt-1 text-xs text-sky-700 hover:underline"
+                  >
+                    {key === "carto_api_key" ? "免费申请 CARTO Basemaps API Key →" : "前往天地图控制台免费申请 Key (tk) →"}
+                  </a>
+                  <p className="text-xs text-slate-500">
+                    {key === "carto_api_key" ? "非商用每月最高 500 万次瓦片请求免费，具体以官方条款为准。" : "在控制台创建应用并获取 Key (tk)。"}
+                  </p>
+                </div>
+              ))}
+            </fieldset>
+          )}
+        </>}
         {error && <p role="alert" className="px-5 pb-3 text-sm text-red-700">{error}</p>}
 
         <div className="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">

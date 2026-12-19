@@ -380,13 +380,14 @@ def test_studio_preferences_persist_and_reach_turn_context(tmp_path: Path) -> No
     app = create_app(workspace, manager, SpatialService(), figures, token="test")
     prefs = dict(north_style="line_arrow", scale_style="double_box", label_language="英文",
                  execution_policy="plan_first", basemap="offline")
+    saved_prefs = {**prefs, "carto_api_key": "", "tianditu_token": "", "basemap_labels": True, "hillshade_overlay": False}
     with TestClient(app, headers={"X-OpenGIS-Token": "test"}) as client:
         assert workspace.preferences() is None
-        assert client.put("/api/settings/preferences", json=prefs).json() == prefs
+        assert client.put("/api/settings/preferences", json=prefs).json() == saved_prefs
         invalid = dict(prefs, north_style="unknown")
         assert client.put("/api/settings/preferences", json=invalid).status_code == 422
         reopened = WorkspaceService(tmp_path, settings_path=workspace.settings_path)
-        assert reopened.preferences() == prefs
+        assert reopened.preferences() == saved_prefs
         context = manager._build_workspace_context({"execution_policy": "auto"}, tmp_path)
         assert context.execution_policy == "auto"
         assert context.to_dict()["cartography_preferences"] == {

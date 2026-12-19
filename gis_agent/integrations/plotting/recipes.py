@@ -263,7 +263,7 @@ def create_composite_layout(
             1,
             subplot_spec=outer[0, 1],
             height_ratios=right_ratios,
-            hspace=0.98 if n_stats >= 2 else 0.65,
+            hspace=1.22 if n_stats >= 2 else 0.65,
         )
         ax_cbar = fig.add_subplot(right_gs[0, 0])
         ax_cbar.set_axis_off()

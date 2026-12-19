@@ -12,7 +12,7 @@ from threading import RLock
 from typing import Any, Literal
 from tempfile import NamedTemporaryFile
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 
 from gis_agent.adapters.credentials import Credentials
 from gis_agent.config import AppConfig, QGISConfig, _mac_qgis_launchers
@@ -29,14 +29,39 @@ SPATIAL_EXTS = {".shp", ".gpkg", ".geojson", ".fgb", ".kml", ".tif", ".tiff", ".
 VECTOR_EXTS = {".shp", ".gpkg", ".geojson", ".fgb", ".kml"}
 RASTER_EXTS = {".tif", ".tiff", ".img", ".vrt", ".asc"}
 FIGURE_EXTS = {".png", ".svg", ".jpg", ".jpeg"}
+BASEMAP_CONFIG_FIELDS = ("carto_api_key", "tianditu_token")
 
 
 class StudioPreferences(BaseModel):
     north_style: Literal["compass_star", "sleek_needle", "chevron", "line_arrow"]
     scale_style: Literal["cartographic", "ticked", "double_box"]
-    basemap: Literal["offline", "positron", "dark", "osm"]
+    basemap: Literal["offline", "osm", "positron", "dark", "voyager", "tianditu_vec", "tianditu_img", "tianditu_ter", "esri_street", "esri_imagery", "esri_topo"]
+    basemap_labels: bool = True
+    hillshade_overlay: bool = False
     execution_policy: Literal["auto", "plan_first", "step_review"]
     label_language: Literal["随任务", "中文", "英文", "中英双语"]
+    carto_api_key: str = ""
+    tianditu_token: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_hillshade(cls, value: Any) -> Any:
+        if isinstance(value, dict) and value.get("basemap") in ("esri_hillshade", "esri_hillshade_dark"):
+            return {**value, "basemap": "offline",
+                    "hillshade_overlay": value.get("hillshade_overlay", True)}
+        return value
+
+    @field_validator("basemap", mode="before")
+    @classmethod
+    def migrate_removed_basemap(cls, value: Any) -> Any:
+        return {"opentopo": "offline", "tianditu_3d": "tianditu_img"}.get(value, value) if isinstance(value, str) else value
+
+    @field_validator(*BASEMAP_CONFIG_FIELDS, mode="before")
+    @classmethod
+    def normalize_basemap_config(cls, value: Any) -> Any:
+        if value is None:
+            return ""
+        return value.strip() if isinstance(value, str) else value
 
 
 def _user_settings_path() -> Path:
@@ -95,13 +120,60 @@ class WorkspaceService:
             Path(f.name).replace(self.settings_path)
             return current
 
-    def preferences(self) -> dict[str, str] | None:
-        return self._read_settings().get("preferences")
-
-    def save_preferences(self, preferences: StudioPreferences) -> dict[str, str]:
-        values = preferences.model_dump()
-        self._write_settings({"preferences": values})
+    def preferences(self) -> dict[str, Any] | None:
+        stored = self._read_settings().get("preferences")
+        if not isinstance(stored, dict):
+            return None
+        values = dict(stored)
+        if values.get("basemap") in ("esri_hillshade", "esri_hillshade_dark"):
+            values["hillshade_overlay"] = values.get("hillshade_overlay", True)
+            values["basemap"] = "offline"
+        if values.get("basemap") == "opentopo":
+            values["basemap"] = "offline"
+        elif values.get("basemap") == "tianditu_3d":
+            values["basemap"] = "tianditu_img"
+        if not isinstance(values.get("basemap_labels"), bool):
+            values["basemap_labels"] = True
+        if not isinstance(values.get("hillshade_overlay"), bool):
+            values["hillshade_overlay"] = False
+        for key in BASEMAP_CONFIG_FIELDS:
+            value = values.get(key)
+            values[key] = value.strip() if isinstance(value, str) else ""
         return values
+
+    def save_preferences(self, preferences: StudioPreferences) -> dict[str, Any]:
+        with self._lock:
+            values = preferences.model_dump()
+            existing = self.preferences() or {}
+            # Older clients omit these fields. An explicit empty value clears them.
+            for key in BASEMAP_CONFIG_FIELDS:
+                if key not in preferences.model_fields_set:
+                    values[key] = existing.get(key, "")
+            if "basemap_labels" not in preferences.model_fields_set:
+                values["basemap_labels"] = existing.get("basemap_labels", True)
+            if "hillshade_overlay" not in preferences.model_fields_set:
+                values["hillshade_overlay"] = existing.get("hillshade_overlay", False)
+            self._write_settings({"preferences": values})
+            return values
+
+    def save_basemap_labels(self, visible: bool) -> dict[str, Any]:
+        return self._save_map_flag("basemap_labels", visible)
+
+    def save_hillshade_overlay(self, visible: bool) -> dict[str, Any]:
+        return self._save_map_flag("hillshade_overlay", visible)
+
+    def _save_map_flag(self, field: str, visible: bool) -> dict[str, Any]:
+        with self._lock:
+            values = self.preferences() or StudioPreferences(
+                north_style="compass_star",
+                scale_style="cartographic",
+                basemap="offline",
+                execution_policy="auto",
+                label_language="随任务",
+            ).model_dump()
+            values[field] = visible
+            self._write_settings({"preferences": values})
+            return values
 
     def load_config(self) -> AppConfig:
         with self._lock:

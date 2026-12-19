@@ -109,6 +109,16 @@ export const api = {
     ),
   savePreferences: (preferences: StudioPreferences) =>
     apiFetch<StudioPreferences>("/api/settings/preferences", { method: "PUT", body: JSON.stringify(preferences) }),
+  saveBasemapLabels: (basemap_labels: boolean) =>
+    apiFetch<StudioPreferences>("/api/settings/preferences/basemap-labels", {
+      method: "PATCH", body: JSON.stringify({ basemap_labels }),
+    }),
+  saveHillshadeOverlay: (hillshade_overlay: boolean) =>
+    apiFetch<StudioPreferences>("/api/settings/preferences/hillshade-overlay", {
+      method: "PATCH", body: JSON.stringify({ hillshade_overlay }),
+    }),
+  openBasemapApplication: (provider: "carto" | "tianditu") =>
+    apiFetch<{ ok: boolean }>("/api/basemap/application", { method: "POST", body: JSON.stringify({ provider }) }),
   saveCredentials: (payload: { api_key?: string; provider?: string; model?: string; base_url?: string }) =>
     apiFetch("/api/settings/credentials", { method: "POST", body: JSON.stringify(payload) }),
   saveQgis: (qgis_dir: string | null) =>

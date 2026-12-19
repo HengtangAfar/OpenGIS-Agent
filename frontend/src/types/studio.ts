@@ -2,7 +2,17 @@ export type ExecutionPolicy = "auto" | "plan_first" | "step_review";
 export type WorkspaceTab = "map" | "figures" | "code";
 export type RightPaneTab = "chat" | "symbology" | "layout";
 export type MapToolMode = "pan" | "identify" | "bbox" | "polygon" | "select_fid";
-export type BasemapKind = "offline" | "positron" | "dark" | "osm";
+export type BasemapKind = "offline" | "osm" | "positron" | "dark" | "voyager" | "tianditu_vec" | "tianditu_img" | "tianditu_ter" | "esri_street" | "esri_imagery" | "esri_topo";
+
+export const BASEMAP_GROUPS: ReadonlyArray<{
+  label: string; options: ReadonlyArray<readonly [BasemapKind, string]>;
+}> = [
+  { label: "基础", options: [["offline", "空白"], ["osm", "OSM 街道"]] },
+  { label: "Esri", options: [["esri_street", "街道"], ["esri_imagery", "影像"], ["esri_topo", "地形图"]] },
+  { label: "CARTO", options: [["positron", "浅色 Positron"], ["dark", "深色 Dark"], ["voyager", "彩色 Voyager"]] },
+  { label: "天地图", options: [["tianditu_vec", "矢量"], ["tianditu_img", "影像"], ["tianditu_ter", "地形晕渲"]] },
+];
+export const BASEMAP_OPTIONS = BASEMAP_GROUPS.flatMap((group) => group.options);
 export type LayerRole = "result" | "intermediate" | "input";
 
 export interface PlanStep {
@@ -42,11 +52,18 @@ export interface UsageStats {
   estimated_cny: number;
 }
 
-export interface StudioPreferences {
+export interface BasemapConfig {
+  carto_api_key: string;
+  tianditu_token: string;
+}
+
+export interface StudioPreferences extends BasemapConfig {
   north_style: "compass_star" | "sleek_needle" | "chevron" | "line_arrow";
   scale_style: "cartographic" | "ticked" | "double_box";
   label_language: "随任务" | "中文" | "英文" | "中英双语";
   basemap: BasemapKind;
+  basemap_labels: boolean;
+  hillshade_overlay: boolean;
   execution_policy: ExecutionPolicy;
 }
 
