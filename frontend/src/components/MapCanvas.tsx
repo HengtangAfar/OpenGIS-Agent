@@ -210,6 +210,9 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef(false);
+  const initialStyleKeyRef = useRef<string | null>(null);
+  const pendingFitBoundsRef = useRef<[number, number, number, number] | null>(null);
+  const rasterSourceMetaRef = useRef<Map<string, { url: string; coordsKey: string }>>(new Map());
   const terrainActive = terrainEnabled && basemap !== "offline" && !missingProvider;
   const terrainActiveRef = useRef(terrainActive);
   terrainActiveRef.current = terrainActive;
@@ -238,9 +241,13 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   // Initialize MapLibre
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    const isEsriVector = basemap === "esri_street" || basemap === "esri_topo";
+    initialStyleKeyRef.current = isEsriVector
+      ? null
+      : JSON.stringify([basemap, basemapLabels, carto_api_key, tianditu_token]);
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: basemap === "esri_street" || basemap === "esri_topo"
+      style: isEsriVector
         ? buildStyleSpec("offline", basemapConfig)
         : buildStyleSpec(basemap, basemapConfig, basemapLabels),
       center: [118.8, 32.1],
@@ -252,6 +259,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 120, unit: "metric" }), "bottom-left");
     const onStyleLoad = () => {
       styleReadyRef.current = true;
+      rasterSourceMetaRef.current.clear();
       syncHillshade(map, hillshadeRef.current.enabled, hillshadeRef.current.basemap);
       syncTerrain(map, terrainActiveRef.current);
       syncMapLayers();
@@ -276,7 +284,22 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
     map.on("zoomend", onZoomUpdate);
     mapRef.current = map;
     const observer = new ResizeObserver(() => {
-      if (map.getContainer().clientWidth > 0) map.resize();
+      const el = map.getContainer();
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        map.resize();
+        const pending = pendingFitBoundsRef.current;
+        if (pending) {
+          pendingFitBoundsRef.current = null;
+          const [w, s, e, n] = pending;
+          map.fitBounds(
+            [
+              [w, s],
+              [e, n],
+            ],
+            { padding: 36, duration: 550, maxZoom: 15 }
+          );
+        }
+      }
     });
     observer.observe(containerRef.current);
 
@@ -291,6 +314,9 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
         ctrl.abort();
       }
       viewportControllersRef.current.clear();
+      rasterSourceMetaRef.current.clear();
+      initialStyleKeyRef.current = null;
+      pendingFitBoundsRef.current = null;
       observer.disconnect();
       map.remove();
       mapRef.current = null;
@@ -302,8 +328,15 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    const styleKey = JSON.stringify([basemap, basemapLabels, carto_api_key, tianditu_token]);
+    if (initialStyleKeyRef.current === styleKey) {
+      initialStyleKeyRef.current = null;
+      return;
+    }
+    initialStyleKeyRef.current = null;
     const style = buildStyleSpec(basemap, { carto_api_key, tianditu_token }, basemapLabels);
     styleReadyRef.current = false;
+    rasterSourceMetaRef.current.clear();
     map.setStyle(style, {
       diff: false,
       ...(typeof style === "string" ? {
@@ -328,6 +361,12 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !isValidWgs84Bbox(fitBoundsTarget)) return;
+    const el = map.getContainer();
+    if (el.clientWidth === 0 || el.clientHeight === 0) {
+      pendingFitBoundsRef.current = fitBoundsTarget;
+      return;
+    }
+    pendingFitBoundsRef.current = null;
     const [w, s, e, n] = fitBoundsTarget;
     map.fitBounds(
       [
@@ -341,11 +380,16 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   // Sync OpenGIS layers into MapLibre style with explicit Z-order and preserved system overlays
   const syncMapLayers = () => {
     const map = mapRef.current;
-    // The style can accept layers while remote raster tiles are still loading.
-    if (!map?.getStyle()) return;
+    if (!map || !styleReadyRef.current || !map.getStyle()) return;
 
     const currentLayers = useStudioStore.getState().layers;
     const activeIds = new Set(currentLayers.map((l) => l.id));
+
+    for (const cachedId of Array.from(rasterSourceMetaRef.current.keys())) {
+      if (!activeIds.has(cachedId)) {
+        rasterSourceMetaRef.current.delete(cachedId);
+      }
+    }
 
     for (const styleLyr of map.getStyle().layers || []) {
       if (!styleLyr.id.startsWith("ogis-")) continue;
@@ -428,14 +472,17 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
           [e, s],
           [w, s],
         ];
+        const coordsKey = `${w},${s},${e},${n}`;
         const rId = `ogis-${lyr.id}-raster`;
-        const existing = map.getSource(srcId) as maplibregl.ImageSource | undefined;
-        if (!existing) {
+        const prevMeta = rasterSourceMetaRef.current.get(lyr.id);
+        const existing = map.getSource(srcId);
+        const changed = !prevMeta || prevMeta.url !== lyr.rasterUrl || prevMeta.coordsKey !== coordsKey;
+
+        if (!existing || changed) {
+          // MapLibre v5 ImageSource.updateImage can leave stale textures; recreate source & layer on change.
+          if (map.getLayer(rId)) map.removeLayer(rId);
+          if (map.getSource(srcId)) map.removeSource(srcId);
           map.addSource(srcId, { type: "image", url: lyr.rasterUrl, coordinates: coords });
-        } else {
-          existing.updateImage({ url: lyr.rasterUrl, coordinates: coords });
-        }
-        if (!map.getLayer(rId)) {
           map.addLayer({
             id: rId,
             type: "raster",
@@ -443,6 +490,24 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
             layout: { visibility: vis },
             paint: { "raster-opacity": lyr.opacity, "raster-fade-duration": 0 },
           });
+          rasterSourceMetaRef.current.set(lyr.id, { url: lyr.rasterUrl, coordsKey });
+          const onSourceData = (ev: maplibregl.MapSourceDataEvent) => {
+            if (ev.sourceId === srcId && ev.isSourceLoaded) {
+              map.off("sourcedata", onSourceData);
+              map.triggerRepaint();
+            }
+          };
+          map.on("sourcedata", onSourceData);
+          map.triggerRepaint();
+        } else if (!map.getLayer(rId)) {
+          map.addLayer({
+            id: rId,
+            type: "raster",
+            source: srcId,
+            layout: { visibility: vis },
+            paint: { "raster-opacity": lyr.opacity, "raster-fade-duration": 0 },
+          });
+          map.triggerRepaint();
         } else {
           map.setLayoutProperty(rId, "visibility", vis);
           map.setPaintProperty(rId, "raster-opacity", lyr.opacity);
@@ -560,7 +625,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (map.getStyle()) {
+    if (styleReadyRef.current) {
       syncMapLayers();
     } else {
       const onStyle = () => syncMapLayers();
@@ -569,7 +634,7 @@ export function MapCanvas({ onSwitchFolder }: { onSwitchFolder: () => void }) {
         map.off("style.load", onStyle);
       };
     }
-  }, [layers, basemap, basemapLabels, carto_api_key, tianditu_token, fitBoundsSeq, highlightedFeature, drawnBboxWgs84, drawnGeometryGeojson]);
+  }, [layers, basemap, basemapLabels, carto_api_key, tianditu_token, highlightedFeature, drawnBboxWgs84, drawnGeometryGeojson]);
 
   // Viewport-adaptive debounced reload for truncated large vector layers
   useEffect(() => {

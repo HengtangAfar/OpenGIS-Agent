@@ -422,7 +422,7 @@ def create_app(
                 "X-OpenGIS-Bounds": json.dumps(data["bounds_wgs84"]),
                 "X-OpenGIS-Stats": json.dumps(data["stats"]),
                 "X-OpenGIS-Band-Count": str(data["band_count"]),
-                "Cache-Control": "no-store",
+                "Cache-Control": "private, max-age=300",
             },
         )
 
